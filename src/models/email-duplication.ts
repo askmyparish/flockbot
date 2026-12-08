@@ -56,7 +56,9 @@ function targets(value: unknown) {
         row.includeContacts !== false ||
         row.isSmartGroup !== false ||
         row.isFilteredGroup !== false ||
-        typeof row.isEveryoneGroup !== "boolean"
+        // Flocknote sends this flag only for the Everyone group; ordinary groups omit it.
+        (row.isEveryoneGroup !== undefined &&
+          typeof row.isEveryoneGroup !== "boolean")
       )
         return invalidResponse("duplicate_targets_unsupported");
       seen.add(groupId);
@@ -271,7 +273,7 @@ export class EmailDuplication {
           !groups.some(
             (group) =>
               group.id === target.groupID &&
-              group.isEveryone === target.isEveryoneGroup,
+              group.isEveryone === (target.isEveryoneGroup ?? false),
           ),
       )
     )
