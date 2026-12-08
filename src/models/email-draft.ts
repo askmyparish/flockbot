@@ -72,7 +72,9 @@ function target(value: unknown, groupId: string): Record<string, unknown> {
     row.includeContacts !== false ||
     row.isSmartGroup !== false ||
     row.isFilteredGroup !== false ||
-    typeof row.isEveryoneGroup !== "boolean"
+    // Flocknote sends this flag only for the Everyone group; ordinary groups omit it.
+    (row.isEveryoneGroup !== undefined &&
+      typeof row.isEveryoneGroup !== "boolean")
   )
     return invalidResponse("note_targets_shape");
   return Object.fromEntries(

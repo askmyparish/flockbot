@@ -1,5 +1,6 @@
 /** Fictional responses for the observed create-only composer contract. */
 export function draftTarget() {
+  // An ordinary group's target omits isEveryoneGroup; only Everyone sends it.
   return {
     ID: null,
     entityID: "101",
@@ -10,7 +11,6 @@ export function draftTarget() {
     includeContacts: false,
     isSmartGroup: false,
     isFilteredGroup: false,
-    isEveryoneGroup: false,
   };
 }
 export function draftInitialization() {
