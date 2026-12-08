@@ -34,6 +34,11 @@ static class AssistantInfo
         _ => "Amp",
     };
 
+    /// Whether most people use this assistant. The window lists these, and
+    /// keeps the others under More assistants.
+    public static bool IsCommon(this Assistant assistant) =>
+        assistant is Assistant.ClaudeDesktop or Assistant.ClaudeCode or Assistant.Codex;
+
     /// Package family prefixes of the packaged apps that read this
     /// assistant's settings. Claude Code borrows Claude's for its icon.
     static string[] Packages(this Assistant assistant) => assistant switch

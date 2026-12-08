@@ -55,7 +55,7 @@ public partial class MainWindow : Window
             var row = new AssistantRow(assistant);
             row.Button.Click += (_, _) => Toggle(assistant);
             rows[assistant] = row;
-            AssistantRows.Children.Add(row.Root);
+            (assistant.IsCommon() ? AssistantRows : MoreAssistantRows).Children.Add(row.Root);
         }
         // Coming back from a chat, or from quitting an assistant, is when
         // things change, so recheck whenever the window comes forward.
@@ -180,6 +180,10 @@ public partial class MainWindow : Window
                 changedAt.TryGetValue(assistant, out var time) ? assistant.AppStartedBefore(time) : null,
                 enabled: isInstalled && !Busy && (isConnected || (IsSignedIn && installedCopy)));
         }
+        // The less common assistants stay open while one of them is connected
+        // or failed, so neither is ever hidden.
+        if (rows.Keys.Any(a => !a.IsCommon() && (connected.Contains(a) || errors.ContainsKey(a))))
+            MoreAssistants.IsExpanded = true;
 
         string? footer = !installedCopy ? "Install Flockbot with its installer to connect your assistants."
             // Installing stops connectors running from the old copy, so

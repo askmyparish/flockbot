@@ -19,6 +19,15 @@ enum Assistant: String, CaseIterable, Identifiable {
     }
   }
 
+  /// Whether most people use this assistant. The window lists these, and
+  /// keeps the others under More assistants.
+  var isCommon: Bool {
+    switch self {
+    case .claudeDesktop, .claudeCode, .codex: true
+    case .amp: false
+    }
+  }
+
   /// Apps that read this assistant's configuration, most familiar first.
   var bundleIdentifiers: [String] {
     switch self {

@@ -283,6 +283,14 @@ struct ContentView: View {
   @ObservedObject var model: AppModel
   @EnvironmentObject private var app: AppDelegate
   @State private var confirmingSignOut = false
+  @State private var showingMore = false
+
+  /// Whether a less common assistant is connected or has an error to show.
+  private var moreInUse: Bool {
+    Assistant.allCases.contains {
+      !$0.isCommon && (model.connected.contains($0) || model.errors[$0] != nil)
+    }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -305,7 +313,27 @@ struct ContentView: View {
           }
         }
         Section {
-          ForEach(Assistant.allCases) { AssistantRow(model: model, assistant: $0) }
+          ForEach(Assistant.allCases.filter(\.isCommon)) {
+            AssistantRow(model: model, assistant: $0)
+          }
+          // The rest stay out of the way until someone looks for them. The
+          // group stays open while one of them is connected or failed, so
+          // neither is ever hidden.
+          DisclosureGroup(
+            "More assistants",
+            isExpanded: Binding(
+              get: { showingMore || moreInUse }, set: { showingMore = $0 })
+          ) {
+            // The group is one row of the form, so it draws the lines that
+            // the form draws between the rows above.
+            VStack(spacing: 10) {
+              ForEach(Assistant.allCases.filter { !$0.isCommon }) {
+                Divider()
+                AssistantRow(model: model, assistant: $0)
+              }
+            }
+            .padding(.top, 10)
+          }
         } header: {
           Text("Assistants")
         } footer: {
