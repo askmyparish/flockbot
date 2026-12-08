@@ -66,7 +66,7 @@ jobs:
           run() { env -u CODEX_HOME HOME="$home" "$connector" "$@"; }
           test "$(run connect codex)" = '{"changed":true}'
           grep -qxF "command = \"$connector\"" "$home/.codex/config.toml"
-          run assistants | jq -e '.codex.connected == true and (.["claude-desktop"] | has("connected"))'
+          run assistants | jq -e '.codex.connected == true and (.["claude-desktop"] | has("connected")) and .amp.connected == false'
           run repoint | jq -e '.results == []'
           test "$(run disconnect codex)" = '{"changed":true}'
           run assistants | jq -e '.codex.connected == false'

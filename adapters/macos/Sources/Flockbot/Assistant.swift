@@ -6,6 +6,7 @@ enum Assistant: String, CaseIterable, Identifiable {
   case claudeDesktop = "claude-desktop"
   case claudeCode = "claude-code"
   case codex
+  case amp
 
   var id: String { rawValue }
 
@@ -14,6 +15,7 @@ enum Assistant: String, CaseIterable, Identifiable {
     case .claudeDesktop: "Claude Desktop"
     case .claudeCode: "Claude Code"
     case .codex: "ChatGPT & Codex"
+    case .amp: "Amp"
     }
   }
 
@@ -22,6 +24,7 @@ enum Assistant: String, CaseIterable, Identifiable {
     switch self {
     case .claudeDesktop, .claudeCode: ["com.anthropic.claudefordesktop"]
     case .codex: ["com.openai.codex", "com.openai.chat"]
+    case .amp: ["com.ampcode.amp.macos"]
     }
   }
 
@@ -32,20 +35,22 @@ enum Assistant: String, CaseIterable, Identifiable {
   }
 
   /// Whether the assistant is on this Mac. The connector reports whether its
-  /// command-line tool is installed.
+  /// command-line tool is installed. Claude Code and Amp are changed through
+  /// theirs, so they count only with one.
   func isInstalled(commandLine: Bool) -> Bool {
     switch self {
     case .claudeDesktop: appURL != nil
-    case .claudeCode: commandLine
+    case .claudeCode, .amp: commandLine
     case .codex: appURL != nil || commandLine
     }
   }
 
   /// A running app that launched before `date`, and so still uses the
   /// configuration from then. Desktop apps read it only at launch; Claude Code
-  /// reads it as each session starts, so it never needs a restart.
+  /// reads it as each session starts and Amp as each thread does, so they
+  /// never need a restart.
   func appLaunched(before date: Date) -> NSRunningApplication? {
-    guard self != .claudeCode else { return nil }
+    guard self != .claudeCode, self != .amp else { return nil }
     return bundleIdentifiers.lazy
       .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
       .first { ($0.launchDate ?? .distantPast) < date }

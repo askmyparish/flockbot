@@ -9,11 +9,13 @@ final class HelperTests: XCTestCase {
     let complete = """
       {"claude-desktop":{"connected":true,"commandLine":false},
        "claude-code":{"connected":false,"commandLine":true},
-       "codex":{"connected":false,"commandLine":false}}
+       "codex":{"connected":false,"commandLine":false},
+       "amp":{"connected":true,"commandLine":true}}
       """
     let states = try Helper.decodeAssistants(Data(complete.utf8))
     XCTAssertEqual(states[.claudeDesktop]?.connected, true)
     XCTAssertEqual(states[.claudeCode]?.commandLine, true)
+    XCTAssertEqual(states[.amp]?.connected, true)
 
     let unknown = complete.replacingOccurrences(
       of: "}}", with: #"},"someone-else":{"connected":true,"commandLine":true}}"#)

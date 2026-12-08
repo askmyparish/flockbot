@@ -121,6 +121,72 @@ function addedEntry(call: string[] | undefined): unknown {
   return JSON.parse(call?.at(-1) ?? "");
 }
 
+const ampSettings = () => join(home, ".config/amp/settings.json");
+
+interface AmpCall {
+  readonly args: string[];
+  /** Where the command ran, and what that folder held. */
+  readonly cwd: string;
+  readonly files: string[];
+}
+
+/**
+ * A stand-in `amp` that records each call and edits `amp.mcpServers` as the
+ * real `amp mcp add` and `amp mcp remove` do: adding refuses a name that's
+ * taken, and removing fails without one. Its first `failedAdds` adds fail.
+ */
+function installFakeAmp(failedAdds = 0): () => AmpCall[] {
+  const log = join(home, "amp-calls.log");
+  const script = join(home, ".amp/bin/amp");
+  write(
+    script,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const settings = ${JSON.stringify(ampSettings())};
+const counter = ${JSON.stringify(join(home, "amp-adds"))};
+const args = process.argv.slice(2);
+fs.appendFileSync(
+  ${JSON.stringify(log)},
+  JSON.stringify({ args, cwd: process.cwd(), files: fs.readdirSync(".") }) + "\\n",
+);
+const root = fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, "utf8")) : {};
+const servers = (root["amp.mcpServers"] ??= {});
+const [, action, name, ...rest] = args;
+if (action === "remove") {
+  if (!(name in servers)) process.exit(1);
+  delete servers[name];
+} else {
+  const count = (fs.existsSync(counter) ? Number(fs.readFileSync(counter, "utf8")) : 0) + 1;
+  fs.writeFileSync(counter, String(count));
+  if (count <= ${failedAdds} || name in servers) process.exit(1);
+  const split = rest.indexOf("--");
+  const env = {};
+  for (let index = 0; index < split; index += 2) {
+    const pair = rest[index + 1];
+    env[pair.slice(0, pair.indexOf("="))] = pair.slice(pair.indexOf("=") + 1);
+  }
+  const [command, ...commandArgs] = rest.slice(split + 1);
+  servers[name] = {
+    command,
+    ...(commandArgs.length > 0 ? { args: commandArgs } : {}),
+    ...(split > 0 ? { env } : {}),
+  };
+}
+fs.mkdirSync(path.dirname(settings), { recursive: true });
+fs.writeFileSync(settings, JSON.stringify(root, null, 2));
+`,
+  );
+  chmodSync(script, 0o755);
+  return () =>
+    existsSync(log)
+      ? read(log)
+          .split("\n")
+          .slice(0, -1)
+          .map((line) => JSON.parse(line) as AmpCall)
+      : [];
+}
+
 describe("Claude Desktop settings", () => {
   it("connects while keeping other settings and servers, owner-only", () => {
     writeJSON(claudeDesktop(), {
@@ -309,6 +375,7 @@ describe("Claude Desktop settings", () => {
       // The file edits come before Claude Code's CLI, which can be slow.
       { assistant: "claude-desktop" },
       { assistant: "codex" },
+      { assistant: "amp" },
       { assistant: "claude-code" },
     ]);
     expect(claudeCalls()).toEqual([
@@ -672,6 +739,136 @@ describe("Claude Code settings", () => {
   });
 });
 
+describe("Amp settings", () => {
+  const entry = {
+    command: moved,
+    args: ["--flag", "two words"],
+    env: { KEEP: "a=b" },
+  };
+  const writeEntry = (flockbot: unknown = entry) =>
+    writeJSON(ampSettings(), {
+      "amp.mcpServers": { flockbot, other: otherServer },
+    });
+
+  it("connects through its own CLI, away from any project's settings", () => {
+    const calls = installFakeAmp();
+    expect(assistantStates(setup).amp).toEqual({
+      connected: false,
+      commandLine: true,
+    });
+    writeEntry();
+
+    connect(setup, "amp");
+
+    expect(calls().map((call) => call.args)).toEqual([
+      ["mcp", "remove", "flockbot"],
+      ["mcp", "add", "flockbot", "--", command],
+    ]);
+    // `amp mcp remove` prefers the settings of the folder it runs in.
+    for (const call of calls()) {
+      expect(call.files).toEqual([]);
+      expect(existsSync(call.cwd)).toBe(false);
+    }
+    expect(readJSON(ampSettings())).toEqual({
+      "amp.mcpServers": { other: otherServer, flockbot: { command } },
+    });
+    expect(connected("amp")).toBe(true);
+  });
+
+  it("reads settings with comments and trailing commas, wherever Amp keeps them", () => {
+    const jsonc = join(home, ".config/amp/settings.jsonc");
+    write(
+      jsonc,
+      `{
+  // "amp.mcpServers": { "flockbot": { "command": "/commented/out" } },
+  "amp.mcpServers": {
+    "docs": { "url": "https://example.test/mcp" }, /* not a // comment */
+    "flockbot": { "command": "${command}", "args": [], },
+  },
+}
+`,
+    );
+    expect(registeredCommand(setup, "amp")).toBe(command);
+
+    // Amp's CLI writes settings.json when both files exist.
+    writeJSON(ampSettings(), {});
+    expect(registeredCommand(setup, "amp")).toBeUndefined();
+
+    setup = { ...setup, environment: { AMP_SETTINGS_FILE: jsonc } };
+    expect(connected("amp")).toBe(true);
+    setup = {
+      ...setup,
+      environment: { XDG_CONFIG_HOME: join(home, "nowhere") },
+    };
+    expect(connected("amp")).toBe(false);
+  });
+
+  it("disconnects only Flockbot, and asks nothing of a CLI without an entry", () => {
+    disconnect(setup, "amp");
+    const calls = installFakeAmp();
+    disconnect(setup, "amp");
+    expect(calls()).toEqual([]);
+
+    writeEntry({ command });
+    disconnect(setup, "amp");
+
+    expect(calls().map((call) => call.args)).toEqual([
+      ["mcp", "remove", "flockbot"],
+    ]);
+    expect(readJSON(ampSettings())).toEqual({
+      "amp.mcpServers": { other: otherServer },
+    });
+  });
+
+  it("repoints while keeping the entry's arguments and environment", () => {
+    const calls = installFakeAmp();
+    writeEntry();
+
+    expect(repointMoved(setup)).toEqual([
+      { assistant: "amp", changedAt: expect.any(Number) },
+    ]);
+
+    expect(calls()[1]?.args).toEqual([
+      "mcp",
+      "add",
+      "flockbot",
+      "--env",
+      "KEEP=a=b",
+      "--",
+      command,
+      "--flag",
+      "two words",
+    ]);
+    expect(readJSON(ampSettings())).toEqual({
+      "amp.mcpServers": { other: otherServer, flockbot: { ...entry, command } },
+    });
+  });
+
+  it("leaves an entry its CLI can't write back in full for Connect to replace", () => {
+    const calls = installFakeAmp();
+    const custom = { ...entry, somethingElse: true };
+    writeEntry(custom);
+
+    expect(() => repoint(setup, "amp")).toThrow(SetupError);
+
+    expect(calls()).toEqual([]);
+    expect(registeredCommand(setup, "amp")).toBe(moved);
+  });
+
+  it("restores the original entry when adding the new one fails", () => {
+    installFakeAmp(1);
+    writeEntry();
+
+    expect(() => repoint(setup, "amp")).toThrow(
+      "Amp couldn't update Flockbot's connection.",
+    );
+
+    expect(readJSON(ampSettings())).toEqual({
+      "amp.mcpServers": { other: otherServer, flockbot: entry },
+    });
+  });
+});
+
 describe("a moved app", () => {
   it("takes over only Flockbot connectors, once", () => {
     writeJSON(claudeDesktop(), {
@@ -756,6 +953,7 @@ describe("the connector's assistant commands", () => {
       "claude-desktop": { connected: false, commandLine: false },
       "claude-code": { connected: false, commandLine: expect.any(Boolean) },
       codex: { connected: true, commandLine: expect.any(Boolean) },
+      amp: { connected: false, commandLine: expect.any(Boolean) },
     });
     expect(reply(["repoint"]).json).toEqual({ results: [] });
     expect(reply(["disconnect", "codex"]).json).toEqual({ changed: true });

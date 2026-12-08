@@ -9,7 +9,7 @@ namespace Flockbot;
 
 /// The assistants this app can connect. The connector edits their settings
 /// (see `Connector`); this type only knows how each one looks and runs.
-enum Assistant { ClaudeDesktop, ClaudeCode, Codex }
+enum Assistant { ClaudeDesktop, ClaudeCode, Codex, Amp }
 
 static class AssistantInfo
 {
@@ -20,7 +20,8 @@ static class AssistantInfo
     {
         Assistant.ClaudeDesktop => "claude-desktop",
         Assistant.ClaudeCode => "claude-code",
-        _ => "codex",
+        Assistant.Codex => "codex",
+        _ => "amp",
     };
 
     public static Assistant? FromId(string id) => All.Cast<Assistant?>().FirstOrDefault(a => a!.Value.Id() == id);
@@ -29,26 +30,29 @@ static class AssistantInfo
     {
         Assistant.ClaudeDesktop => "Claude Desktop",
         Assistant.ClaudeCode => "Claude Code",
-        _ => "ChatGPT & Codex",
+        Assistant.Codex => "ChatGPT & Codex",
+        _ => "Amp",
     };
 
-    /// Package family prefixes of the Microsoft Store apps that read this
+    /// Package family prefixes of the packaged apps that read this
     /// assistant's settings. Claude Code borrows Claude's for its icon.
     static string[] Packages(this Assistant assistant) => assistant switch
     {
         Assistant.Codex => ["OpenAI.Codex_", "OpenAI.ChatGPT"],
+        Assistant.Amp => ["com.ampcode.amp.windows_"],
         _ => ["Claude_"],
     };
 
     static string LocalAppData => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
     /// Whether the assistant is on this computer. The connector reports whether
-    /// its command-line tool is installed.
+    /// its command-line tool is installed. Claude Code and Amp are changed
+    /// through theirs, so they count only with one.
     public static bool IsInstalled(this Assistant assistant, bool commandLine) => assistant switch
     {
         Assistant.ClaudeDesktop => PackageFolder(assistant) != null
             || Directory.Exists(Path.Combine(LocalAppData, "AnthropicClaude")),
-        Assistant.ClaudeCode => commandLine,
+        Assistant.ClaudeCode or Assistant.Amp => commandLine,
         _ => PackageFolder(assistant) != null || commandLine,
     };
 

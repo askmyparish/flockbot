@@ -7,6 +7,7 @@ import {
   constants,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readdirSync,
@@ -17,6 +18,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
@@ -26,7 +28,12 @@ import { parse as parseToml } from "smol-toml";
 // through the connector's `assistants`, `connect`, `disconnect` and `repoint`
 // commands, so every platform shares one implementation.
 
-export const assistants = ["claude-desktop", "claude-code", "codex"] as const;
+export const assistants = [
+  "claude-desktop",
+  "claude-code",
+  "codex",
+  "amp",
+] as const;
 export type Assistant = (typeof assistants)[number];
 
 export function isAssistant(value: unknown): value is Assistant {
@@ -63,7 +70,7 @@ export interface CommandResult {
   readonly exitCode: number;
 }
 
-const usage = "<claude-desktop|claude-code|codex>";
+const usage = `<${assistants.join("|")}>`;
 
 /**
  * The connector's `assistants`, `connect <name>`, `disconnect <name>` and
@@ -114,6 +121,7 @@ function paths(setup: Setup) {
       codexHome ? codexHome : join(setup.home, ".codex"),
       "config.toml",
     ),
+    amp: ampSettings(setup),
   };
   if (setup.platform === "win32") {
     const { local, roaming } = windowsAppData(setup);
@@ -198,6 +206,10 @@ export function assistantStates(
       connected: codexConnected(setup),
       commandLine: codexCLI(setup) !== undefined,
     },
+    amp: {
+      connected: samePath(setup, registeredCommand(setup, "amp")),
+      commandLine: ampCLI(setup) !== undefined,
+    },
   };
 }
 
@@ -214,6 +226,8 @@ export function registeredCommand(
       return jsonCommand(files.claudeCode);
     case "codex":
       return codexCommand(setup);
+    case "amp":
+      return ampEntry(setup)?.command;
   }
 }
 
@@ -250,6 +264,23 @@ export function connect(setup: Setup, assistant: Assistant): void {
     case "codex":
       connectCodex(setup);
       return;
+    case "amp": {
+      const amp = requireAmp(setup);
+      // `amp mcp add` refuses a name that's taken, so any old entry goes first.
+      try {
+        runAmp(setup, amp, ["mcp", "remove", server], "");
+      } catch {
+        // Nothing to replace.
+      }
+      addToAmp(
+        setup,
+        amp,
+        { command: setup.command, args: [], env: {} },
+        ampFailed("add"),
+      );
+      requireAmpConnected(setup, "add");
+      return;
+    }
   }
 }
 
@@ -303,6 +334,16 @@ export function disconnect(setup: Setup, assistant: Assistant): void {
       );
       return;
     }
+    case "amp":
+      // With no entry there's nothing to ask of a CLI that may be gone.
+      if (ampEntry(setup) === undefined) return;
+      runAmp(
+        setup,
+        requireAmp(setup),
+        ["mcp", "remove", server],
+        ampFailed("remove"),
+      );
+      return;
   }
 }
 
@@ -428,6 +469,9 @@ export function repoint(setup: Setup, assistant: Assistant): void {
       }));
       return;
     }
+    case "amp":
+      repointAmp(setup);
+      return;
   }
 }
 
@@ -493,8 +537,10 @@ function run(
   path: string,
   args: string[],
   failure: string,
+  cwd?: string,
 ): void {
   const result = spawnSync(path, args, {
+    cwd,
     // Apps opened from the Finder get a minimal PATH. Windows apps get the
     // whole one, and copying it could leave both Path and PATH set.
     env:
@@ -518,6 +564,224 @@ function run(
   });
   if (result.error !== undefined || result.status !== 0)
     throw new SetupError(failure);
+}
+
+// MARK: Amp
+
+/**
+ * Amp's user settings, where its CLI writes: the file AMP_SETTINGS_FILE
+ * names, or settings.json in its configuration folder, or settings.jsonc
+ * there when that is the only one.
+ */
+function ampSettings(setup: Setup): string {
+  const { AMP_SETTINGS_FILE, XDG_CONFIG_HOME } = setup.environment;
+  if (AMP_SETTINGS_FILE) return AMP_SETTINGS_FILE;
+  const folder = join(XDG_CONFIG_HOME || join(setup.home, ".config"), "amp");
+  const json = join(folder, "settings.json");
+  const jsonc = join(folder, "settings.jsonc");
+  return !existsSync(json) && existsSync(jsonc) ? jsonc : json;
+}
+
+function ampCLI(setup: Setup): string | undefined {
+  // Amp's installer and its desktop app both keep the CLI in ~/.amp/bin.
+  const bin = join(
+    setup.environment.AMP_HOME || join(setup.home, ".amp"),
+    "bin",
+  );
+  if (setup.platform === "win32")
+    return firstExecutable([join(bin, "amp.exe")]);
+  return firstExecutable([
+    join(bin, "amp"),
+    join(setup.home, ".local", "bin", "amp"),
+    "/opt/homebrew/bin/amp",
+    "/usr/local/bin/amp",
+  ]);
+}
+
+function requireAmp(setup: Setup): string {
+  const amp = ampCLI(setup);
+  if (amp === undefined)
+    throw new SetupError(
+      "Flockbot couldn't find the amp command. Install the Amp CLI first.",
+    );
+  return amp;
+}
+
+/** Amp's own output stays out of the message; it can repeat the entry. */
+function ampFailed(action: "add" | "remove" | "update"): string {
+  return `Amp couldn't ${action} Flockbot's connection. Check that the amp command works in Terminal, then try again.`;
+}
+
+/**
+ * `amp mcp remove` looks in the settings of the project it runs in before
+ * the person's own, so each command runs in an empty folder, where only
+ * their own settings can be reached.
+ */
+function runAmp(
+  setup: Setup,
+  amp: string,
+  args: string[],
+  failure: string,
+): void {
+  const folder = mkdtempSync(join(tmpdir(), "flockbot-amp-"));
+  try {
+    run(setup, amp, args, failure, folder);
+  } finally {
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // An empty leftover folder is harmless.
+    }
+  }
+}
+
+/** A server entry as `amp mcp add` can write it. */
+interface AmpCommand {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+}
+
+function addToAmp(
+  setup: Setup,
+  amp: string,
+  entry: AmpCommand,
+  failure: string,
+): void {
+  const environment = Object.entries(entry.env).flatMap(([name, value]) => [
+    "--env",
+    `${name}=${value}`,
+  ]);
+  runAmp(
+    setup,
+    amp,
+    ["mcp", "add", server, ...environment, "--", entry.command, ...entry.args],
+    failure,
+  );
+}
+
+/**
+ * Amp's `flockbot` entry, when it runs a command. Only ever read: Amp's CLI
+ * makes every change, which keeps the file's comments and layout.
+ */
+function ampEntry(setup: Setup): (Json & { command: string }) | undefined {
+  const text = readForStatus(ampSettings(setup));
+  const root = text === undefined ? undefined : lenientJSON(text);
+  const servers = root?.["amp.mcpServers"];
+  const entry = isObject(servers) ? servers[server] : undefined;
+  return isObject(entry) && typeof entry.command === "string"
+    ? (entry as Json & { command: string })
+    : undefined;
+}
+
+/**
+ * The entry as `amp mcp add` would write it back, or undefined when it holds
+ * anything that command can't express.
+ */
+function ampCommand(entry: Json & { command: string }): AmpCommand | undefined {
+  const { command, args = [], env = {}, ...rest } = entry;
+  if (Object.keys(rest).length > 0 || !Array.isArray(args) || !isObject(env))
+    return undefined;
+  const variables: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (name === "" || name.includes("=") || typeof value !== "string")
+      return undefined;
+    variables[name] = value;
+  }
+  if (!args.every((arg): arg is string => typeof arg === "string"))
+    return undefined;
+  return { command, args, env: variables };
+}
+
+/** A change Amp reported as made has to show in the settings status reads. */
+function requireAmpConnected(setup: Setup, action: "add" | "update"): void {
+  if (!samePath(setup, ampEntry(setup)?.command))
+    throw new SetupError(ampFailed(action));
+}
+
+/**
+ * Amp can only replace an entry by removing it first. An entry its CLI can't
+ * write back in full is left for Connect, which replaces it knowingly.
+ */
+function repointAmp(setup: Setup): void {
+  const entry = ampEntry(setup);
+  const original = entry === undefined ? undefined : ampCommand(entry);
+  if (original === undefined)
+    throw new SetupError(
+      `Flockbot couldn't update Amp's connection in ${ampSettings(setup)} without losing some of its settings, so it left the file unchanged. Click Connect to replace it.`,
+    );
+  const amp = requireAmp(setup);
+  runAmp(setup, amp, ["mcp", "remove", server], ampFailed("update"));
+  try {
+    addToAmp(
+      setup,
+      amp,
+      { ...original, command: setup.command },
+      ampFailed("update"),
+    );
+  } catch (error) {
+    // Put the old entry back rather than leave Amp without one.
+    try {
+      addToAmp(setup, amp, original, "");
+    } catch {
+      throw new SetupError(
+        "Amp lost its Flockbot connection during an update. Click Connect to add it again.",
+      );
+    }
+    throw error;
+  }
+  requireAmpConnected(setup, "update");
+}
+
+/**
+ * Amp's settings can have comments and trailing commas. This drops both so
+ * JSON.parse can read them; text inside strings is kept as written.
+ */
+function withoutComments(text: string): string {
+  let result = "";
+  let comma = false;
+  let index = 0;
+  while (index < text.length) {
+    const character = text[index] as string;
+    if (text.startsWith("//", index)) {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+    } else if (text.startsWith("/*", index)) {
+      const end = text.indexOf("*/", index + 2);
+      index = end < 0 ? text.length : end + 2;
+    } else if (character === ",") {
+      comma = true;
+      index += 1;
+    } else if (/\s/.test(character)) {
+      result += character;
+      index += 1;
+    } else {
+      // A comma is kept unless the next thing closes its list.
+      if (comma && character !== "}" && character !== "]") result += ",";
+      comma = false;
+      let end = index + 1;
+      if (character === '"') {
+        while (end < text.length && text[end] !== '"')
+          end += text[end] === "\\" ? 2 : 1;
+        end += 1;
+      }
+      result += text.slice(index, end);
+      index = end;
+    }
+  }
+  return result;
+}
+
+/** A JSON object that may have comments and trailing commas, or undefined. */
+function lenientJSON(text: string): Json | undefined {
+  try {
+    const value: unknown = JSON.parse(
+      withoutComments(text.replace(/^\uFEFF/, "")),
+    );
+    return isTable(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 // MARK: Codex
@@ -927,9 +1191,9 @@ export function disconnectForUninstall(
   setup: Setup,
 ): { readonly assistant: Assistant; readonly error?: string }[] {
   const anyway: Setup = { ...setup, claudeDesktopOpen: () => false };
-  // The file edits first: Claude Code's CLI can be slow, and the uninstaller
-  // stops this command when its time is up.
-  const order: Assistant[] = ["claude-desktop", "codex", "claude-code"];
+  // The file edits first: the command-line tools can be slow, and the
+  // uninstaller stops this command when its time is up.
+  const order: Assistant[] = ["claude-desktop", "codex", "amp", "claude-code"];
   return order.map((assistant) => {
     try {
       disconnect(anyway, assistant);

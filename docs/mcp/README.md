@@ -4,7 +4,13 @@ Flockbot exposes defined Flocknote operations to a local assistant as a stdio
 MCP server. The connector ships inside the Flockbot apps for Mac
 (`adapters/macos`) and Windows (`adapters/windows`), compiled with Bun from
 `adapters/mcp/src/keychain-main.ts`. The apps add it to Claude Desktop, Claude
-Code and Codex.
+Code, Codex and Amp.
+
+Amp gets its entry through its own `amp mcp add` command, in its user settings
+(`~/.config/amp/settings.json`), so the app offers Amp once the `amp`
+command-line tool is installed. Those settings apply to threads that run on
+the same computer, in the Amp CLI or on a runner there. Threads in Amp orbs run
+on other machines and do not see the connector.
 
 Staff sign in in the app. The password goes only to Flocknote and is not saved.
 Every later request uses plain HTTP with the resulting session cookies, which
