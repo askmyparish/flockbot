@@ -186,6 +186,53 @@ describe("native published email duplication", () => {
     },
   );
 
+  // Flocknote flags only the Everyone group's target; ordinary targets omit it.
+  function everyoneFixture(flagged: boolean, everyone: boolean) {
+    const f = fixture((path, _body, response) =>
+      path === "dashboard" && everyone
+        ? String(response).replace(
+            'data-shortname="choir"',
+            'data-shortname="everyone"',
+          )
+        : response,
+    );
+    if (flagged)
+      for (const note of [f.source, f.persisted])
+        Object.assign(note.noteTargets[0]!, { isEveryoneGroup: true });
+    return f;
+  }
+
+  it("copies an Everyone target with its flag and an ordinary target without one", async () => {
+    const f = everyoneFixture(true, true);
+    expect(await f.run()).toMatchObject({
+      groupIds: ["101", "102"],
+      verified: true,
+    });
+    const saves = f.requests
+      .filter((r) => r.path === "composer/save2")
+      .map((r) => new URLSearchParams(r.body));
+    expect(saves).toHaveLength(2);
+    for (const p of saves)
+      expect([
+        p.get("noteTargets[0][isEveryoneGroup]"),
+        p.get("noteTargets[1][isEveryoneGroup]"),
+      ]).toEqual(["true", null]);
+  });
+
+  it.each([
+    ["a flagged target for an ordinary group", true, false],
+    ["an unflagged target for the Everyone group", false, true],
+  ])("rejects %s before any write", async (_name, flagged, everyone) => {
+    const f = everyoneFixture(flagged, everyone);
+    await expect(f.run()).rejects.toMatchObject({
+      outcome: "not_submitted",
+      reason: "duplicate_targets_unsupported",
+    });
+    expect(f.requests.some((r) => /duplicateNote|save/.test(r.path))).toBe(
+      false,
+    );
+  });
+
   it.each([
     [
       "status",
