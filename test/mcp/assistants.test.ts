@@ -375,6 +375,8 @@ describe("Claude Desktop settings", () => {
       // The file edits come before Claude Code's CLI, which can be slow.
       { assistant: "claude-desktop" },
       { assistant: "codex" },
+      { assistant: "cursor" },
+      { assistant: "zed" },
       { assistant: "amp" },
       { assistant: "claude-code" },
     ]);
@@ -869,6 +871,189 @@ describe("Amp settings", () => {
   });
 });
 
+describe("Cursor and Zed settings", () => {
+  const cursor = () => join(home, ".cursor/mcp.json");
+  const zed = () => join(home, ".config/zed/settings.json");
+  const cursorEntry = `"flockbot": {
+      "type": "stdio",
+      "command": "${command}",
+      "args": []
+    }`;
+  const zedEntry = `"flockbot": {
+      "command": "${command}",
+      "args": [],
+      "env": {}
+    }`;
+
+  it("connects Cursor in a file that is empty or missing, owner-only", () => {
+    const expected = `{
+  "mcpServers": {
+    ${cursorEntry}
+  }
+}
+`;
+    write(cursor(), "");
+    connect(setup, "cursor");
+    expect(read(cursor())).toBe(expected);
+    expect(permissions(cursor())).toBe(0o600);
+    expect(connected("cursor")).toBe(true);
+
+    rmSync(cursor());
+    disconnect(setup, "cursor");
+    expect(existsSync(cursor())).toBe(false);
+    connect(setup, "cursor");
+    expect(read(cursor())).toBe(expected);
+  });
+
+  it("keeps Cursor's file strict JSON and its other text as written", () => {
+    const before = `{
+  "mcpServers": {
+    "other": { "command": "/usr/local/bin/other", "args": ["--flag"] }
+  },
+  "big": 12345678901234567890
+}
+`;
+    write(cursor(), before);
+
+    connect(setup, "cursor");
+
+    expect(read(cursor())).toBe(`{
+  "mcpServers": {
+    "other": { "command": "/usr/local/bin/other", "args": ["--flag"] },
+    ${cursorEntry}
+  },
+  "big": 12345678901234567890
+}
+`);
+    expect(() => JSON.parse(read(cursor()))).not.toThrow();
+
+    // The comma that Connect added goes with the entry.
+    disconnect(setup, "cursor");
+    expect(read(cursor())).toBe(before);
+  });
+
+  it("edits a file written on one line", () => {
+    write(
+      cursor(),
+      '{"mcpServers":{"other":{"command":"x"},"flockbot":{"command":"y"}}}',
+    );
+    disconnect(setup, "cursor");
+    expect(read(cursor())).toBe('{"mcpServers":{"other":{"command":"x"}}}');
+
+    connect(setup, "cursor");
+    expect(JSON.parse(read(cursor()))).toEqual({
+      mcpServers: {
+        other: { command: "x" },
+        flockbot: { type: "stdio", command, args: [] },
+      },
+    });
+
+    write(cursor(), '{"mcpServers":{"flockbot":{"command":"y"}}}');
+    disconnect(setup, "cursor");
+    expect(read(cursor())).toBe('{"mcpServers":{}}');
+  });
+
+  it("adds Zed's entry without touching comments, strings or trailing commas", () => {
+    const before = `// Zed settings
+{
+  "theme": "One Dark", // "context_servers": { "flockbot": {} }
+  "note": "a } and a // inside a string, and \\"context_servers\\": {",
+  /* "context_servers": {}, */
+  "vim_mode": true,
+}
+`;
+    write(zed(), before);
+    expect(connected("zed")).toBe(false);
+
+    connect(setup, "zed");
+
+    expect(read(zed())).toBe(
+      before.replace(
+        /}\n$/,
+        `  "context_servers": {
+    ${zedEntry}
+  }
+}
+`,
+      ),
+    );
+    expect(connected("zed")).toBe(true);
+
+    disconnect(setup, "zed");
+    expect(read(zed())).toBe(
+      before.replace(/}\n$/, '  "context_servers": {}\n}\n'),
+    );
+    expect(connected("zed")).toBe(false);
+  });
+
+  it("repoints, replaces and removes only Flockbot's entry in Zed", () => {
+    const other = `"other": { "command": "/usr/local/bin/other", "args": ["--flag"] }`;
+    const before = `{
+  "context_servers": {
+    // mine
+    "flockbot": {
+      "command": "${moved}", // old copy
+      "args": ["--flag"],
+      "env": { "KEEP": "1" },
+      "enabled": false
+    },
+    ${other}
+  }
+}
+`;
+    write(zed(), before);
+
+    expect(repointMoved(setup)).toEqual([
+      { assistant: "zed", changedAt: expect.any(Number) },
+    ]);
+    expect(read(zed())).toBe(before.replace(moved, command));
+
+    connect(setup, "zed");
+    expect(read(zed())).toBe(`{
+  "context_servers": {
+    // mine
+    ${zedEntry},
+    ${other}
+  }
+}
+`);
+
+    disconnect(setup, "zed");
+    expect(read(zed())).toBe(`{
+  "context_servers": {
+    // mine
+    ${other}
+  }
+}
+`);
+  });
+
+  it("refuses files it can't read or edit safely and leaves them unchanged", () => {
+    // Cursor's file is plain JSON; a comment there is a file it can't read.
+    const commented = '{\n  // mine\n  "mcpServers": {}\n}\n';
+    write(cursor(), commented);
+    expect(() => connect(setup, "cursor")).toThrow(
+      `Flockbot couldn't read ${cursor()}, so it left the file unchanged.`,
+    );
+    expect(read(cursor())).toBe(commented);
+
+    for (const text of ["not json", '{ "context_servers": [] }']) {
+      write(zed(), text);
+      expect(() => connect(setup, "zed")).toThrow(SetupError);
+      expect(read(zed())).toBe(text);
+    }
+
+    // An older Zed entry names its command another way; Connect replaces it.
+    const nested = `{ "context_servers": { "flockbot": { "source": "custom", "command": { "path": "${moved}" } } } }`;
+    write(zed(), nested);
+    expect(() => repoint(setup, "zed")).toThrow(
+      `Flockbot couldn't change ${zed()} safely, so it left the file unchanged.`,
+    );
+    expect(read(zed())).toBe(nested);
+    expect(repointMoved(setup)).toEqual([]);
+  });
+});
+
 describe("a moved app", () => {
   it("takes over only Flockbot connectors, once", () => {
     writeJSON(claudeDesktop(), {
@@ -954,6 +1139,8 @@ describe("the connector's assistant commands", () => {
       "claude-code": { connected: false, commandLine: expect.any(Boolean) },
       codex: { connected: true, commandLine: expect.any(Boolean) },
       amp: { connected: false, commandLine: expect.any(Boolean) },
+      cursor: { connected: false, commandLine: false },
+      zed: { connected: false, commandLine: false },
     });
     expect(reply(["repoint"]).json).toEqual({ results: [] });
     expect(reply(["disconnect", "codex"]).json).toEqual({ changed: true });
@@ -1083,6 +1270,17 @@ describe("on Windows", () => {
 
     connect(windows(), "claude-code");
     expect(read(join(home, "claude-calls.log"))).toContain(exe);
+  });
+
+  it("keeps Zed's settings in %APPDATA%\\Zed and Cursor's in the profile", () => {
+    connect(windows(), "zed");
+    connect(windows(), "cursor");
+
+    expect(readJSON(join(home, "AppData/Roaming/Zed/settings.json"))).toEqual({
+      context_servers: { flockbot: { command: exe, args: [], env: {} } },
+    });
+    expect(registeredCommand(windows(), "cursor")).toBe(exe);
+    expect(assistantStates(windows()).zed.connected).toBe(true);
   });
 
   it("points to the system tray when Claude is open", () => {

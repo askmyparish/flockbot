@@ -33,6 +33,8 @@ export const assistants = [
   "claude-code",
   "codex",
   "amp",
+  "cursor",
+  "zed",
 ] as const;
 export type Assistant = (typeof assistants)[number];
 
@@ -210,6 +212,14 @@ export function assistantStates(
       connected: samePath(setup, registeredCommand(setup, "amp")),
       commandLine: ampCLI(setup) !== undefined,
     },
+    cursor: {
+      connected: samePath(setup, registeredCommand(setup, "cursor")),
+      commandLine: false,
+    },
+    zed: {
+      connected: samePath(setup, registeredCommand(setup, "zed")),
+      commandLine: false,
+    },
   };
 }
 
@@ -228,6 +238,9 @@ export function registeredCommand(
       return codexCommand(setup);
     case "amp":
       return ampEntry(setup)?.command;
+    case "cursor":
+    case "zed":
+      return fileCommand(setup, assistant);
   }
 }
 
@@ -281,6 +294,10 @@ export function connect(setup: Setup, assistant: Assistant): void {
       requireAmpConnected(setup, "add");
       return;
     }
+    case "cursor":
+    case "zed":
+      connectFile(setup, assistant);
+      return;
   }
 }
 
@@ -322,7 +339,7 @@ export function disconnect(setup: Setup, assistant: Assistant): void {
           isTable(settings?.mcp_servers) &&
           Object.hasOwn(settings.mcp_servers, server)
         )
-          throw codexUnchanged(path);
+          throw unchanged(path);
         return;
       }
       lines.splice(section.start, section.end - section.start);
@@ -343,6 +360,10 @@ export function disconnect(setup: Setup, assistant: Assistant): void {
         ["mcp", "remove", server],
         ampFailed("remove"),
       );
+      return;
+    case "cursor":
+    case "zed":
+      disconnectFile(setup, assistant);
       return;
   }
 }
@@ -471,6 +492,10 @@ export function repoint(setup: Setup, assistant: Assistant): void {
     }
     case "amp":
       repointAmp(setup);
+      return;
+    case "cursor":
+    case "zed":
+      repointFile(setup, assistant);
       return;
   }
 }
@@ -784,6 +809,379 @@ function lenientJSON(text: string): Json | undefined {
   }
 }
 
+// MARK: Cursor and Zed
+
+// Neither has a command that adds a server, so Flockbot edits their settings
+// files. Every edit changes only the text of the `flockbot` entry, so the
+// rest of the file, comments included, stays as the person wrote it.
+
+type FileAssistant = "cursor" | "zed";
+
+/** A settings file Flockbot edits itself, and where its entry goes in it. */
+interface SettingsFile {
+  readonly path: string;
+  /** The top-level key that holds the MCP servers. */
+  readonly key: string;
+  /** Whether the app accepts comments and trailing commas in the file. */
+  readonly comments: boolean;
+  readonly entry: (command: string) => Json;
+}
+
+function settingsFile(setup: Setup, assistant: FileAssistant): SettingsFile {
+  if (assistant === "cursor")
+    return {
+      path: join(setup.home, ".cursor", "mcp.json"),
+      key: "mcpServers",
+      comments: false,
+      entry: (command) => ({ type: "stdio", command, args: [] }),
+    };
+  return {
+    // On a Mac, Zed uses ~/.config/zed whatever XDG_CONFIG_HOME says.
+    path:
+      setup.platform === "win32"
+        ? join(windowsAppData(setup).roaming, "Zed", "settings.json")
+        : join(setup.home, ".config", "zed", "settings.json"),
+    key: "context_servers",
+    comments: true,
+    entry: (command) => ({ command, args: [], env: {} }),
+  };
+}
+
+/**
+ * The file's settings, or undefined when they can't be read. An empty file
+ * is one with no settings yet.
+ */
+function settingsIn(file: SettingsFile, text: string): Json | undefined {
+  const body = text.replace(/^\uFEFF/, "");
+  if (body.trim() === "") return {};
+  if (file.comments) return lenientJSON(body);
+  try {
+    const value: unknown = JSON.parse(body);
+    return isTable(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function fileCommand(
+  setup: Setup,
+  assistant: FileAssistant,
+): string | undefined {
+  const file = settingsFile(setup, assistant);
+  const text = readForStatus(file.path);
+  const servers =
+    text === undefined ? undefined : settingsIn(file, text)?.[file.key];
+  const entry = isTable(servers) ? servers[server] : undefined;
+  return isTable(entry) && typeof entry.command === "string"
+    ? entry.command
+    : undefined;
+}
+
+/** The file's text, "" when it doesn't exist, and the settings it holds. */
+function readSettings(
+  file: SettingsFile,
+  path: string,
+): { text: string; root: Json } {
+  const text = readText(path) ?? "";
+  const root = settingsIn(file, text);
+  if (root === undefined) throw unreadable(path);
+  return { text, root };
+}
+
+function connectFile(setup: Setup, assistant: FileAssistant): void {
+  const file = settingsFile(setup, assistant);
+  const path = resolved(file.path);
+  const { text } = readSettings(file, path);
+  const entry = file.entry(setup.command);
+  writeSettings(
+    file,
+    path,
+    text,
+    () => withServer(text, file.key, entry),
+    () => entry,
+  );
+}
+
+function disconnectFile(setup: Setup, assistant: FileAssistant): void {
+  const file = settingsFile(setup, assistant);
+  const path = resolved(file.path);
+  const { text, root } = readSettings(file, path);
+  const servers = root[file.key];
+  if (!isTable(servers) || !Object.hasOwn(servers, server)) return;
+  writeSettings(
+    file,
+    path,
+    text,
+    () => {
+      const all = found(memberOf(rootObject(text), file.key));
+      return withoutMember(text, objectAt(text, all.valueStart), server);
+    },
+    () => undefined,
+  );
+}
+
+function repointFile(setup: Setup, assistant: FileAssistant): void {
+  const file = settingsFile(setup, assistant);
+  const path = resolved(file.path);
+  const { text } = readSettings(file, path);
+  writeSettings(
+    file,
+    path,
+    text,
+    () => {
+      const all = found(memberOf(rootObject(text), file.key));
+      const servers = objectAt(text, all.valueStart);
+      const entry = objectAt(text, found(memberOf(servers, server)).valueStart);
+      const command = found(memberOf(entry, "command"));
+      // An entry that names its command any other way is left for Connect.
+      if (text[command.valueStart] !== '"') throw new Error("not a string");
+      return (
+        text.slice(0, command.valueStart) +
+        JSON.stringify(setup.command) +
+        text.slice(command.valueEnd)
+      );
+    },
+    (current) => ({
+      ...(isTable(current) ? current : {}),
+      command: setup.command,
+    }),
+  );
+}
+
+/**
+ * The edits below work on the file's text to keep its comments and layout,
+ * so each result is parsed before it's written. It's written only when the
+ * `flockbot` server is what `expected` makes of the old one and nothing else
+ * changed; otherwise, or when the text can't be edited, the file stays as it
+ * was.
+ */
+function writeSettings(
+  file: SettingsFile,
+  path: string,
+  before: string,
+  edit: () => string,
+  expected: (current: unknown) => unknown,
+): void {
+  let after: string;
+  try {
+    after = edit();
+  } catch {
+    throw unchanged(path);
+  }
+  const old = settingsIn(file, before);
+  const next = settingsIn(file, after);
+  const servers = (settings: Json | undefined) => {
+    const all = settings?.[file.key];
+    return isTable(all) ? all : {};
+  };
+  if (
+    old === undefined ||
+    next === undefined ||
+    !isDeepStrictEqual(
+      withoutFlockbot(old, file.key),
+      withoutFlockbot(next, file.key),
+    ) ||
+    !isDeepStrictEqual(servers(next)[server], expected(servers(old)[server]))
+  )
+    throw unchanged(path);
+  writePrivate(path, after);
+}
+
+/** The text with `entry` as the `flockbot` server under `key`. */
+function withServer(text: string, key: string, entry: Json): string {
+  if (text.replace(/^\uFEFF/, "").trim() === "")
+    return `${JSON.stringify({ [key]: { [server]: entry } }, null, 2)}\n`;
+  const root = rootObject(text);
+  const all = memberOf(root, key);
+  if (all === undefined)
+    return withMember(text, root, key, { [server]: entry }, 1);
+  const servers = objectAt(text, all.valueStart);
+  const existing = memberOf(servers, server);
+  return existing === undefined
+    ? withMember(text, servers, server, entry, 2)
+    : text.slice(0, existing.valueStart) +
+        block(entry, 2) +
+        text.slice(existing.valueEnd);
+}
+
+/** One `"key": value` of an object in JSON text, as offsets into it. */
+interface Member {
+  readonly key: string;
+  readonly start: number;
+  readonly valueStart: number;
+  /** Just past the value. */
+  readonly valueEnd: number;
+  /** Where the comma after the value is, if it has one. */
+  readonly comma: number | undefined;
+}
+
+/** An object in JSON text: its braces' offsets and its members in order. */
+interface ObjectSpan {
+  readonly open: number;
+  readonly close: number;
+  readonly members: readonly Member[];
+}
+
+function found<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("not found");
+  return value;
+}
+
+/** The member JSON.parse would keep: the last one with that key. */
+function memberOf(object: ObjectSpan, key: string): Member | undefined {
+  return object.members.filter((member) => member.key === key).at(-1);
+}
+
+function rootObject(text: string): ObjectSpan {
+  return objectAt(text, skipTrivia(text, 0));
+}
+
+/** Reads the object whose `{` is at `open`; anything else there throws. */
+function objectAt(text: string, open: number): ObjectSpan {
+  if (text[open] !== "{") throw new Error("not an object");
+  const members: Member[] = [];
+  let index = skipTrivia(text, open + 1);
+  while (text[index] !== "}") {
+    if (text[index] !== '"') throw new Error("not a key");
+    const start = index;
+    const keyEnd = stringEnd(text, start);
+    const colon = skipTrivia(text, keyEnd);
+    if (text[colon] !== ":") throw new Error("no value");
+    const valueStart = skipTrivia(text, colon + 1);
+    const end = valueEnd(text, valueStart);
+    index = skipTrivia(text, end);
+    const comma = text[index] === "," ? index : undefined;
+    if (comma !== undefined) index = skipTrivia(text, comma + 1);
+    members.push({
+      key: JSON.parse(text.slice(start, keyEnd)) as string,
+      start,
+      valueStart,
+      valueEnd: end,
+      comma,
+    });
+  }
+  return { open, close: index, members };
+}
+
+/** The offset of the next thing that isn't whitespace or a comment. */
+function skipTrivia(text: string, from: number): number {
+  let index = from;
+  for (;;) {
+    if (/\s/.test(text[index] ?? "")) {
+      index += 1;
+    } else if (text.startsWith("//", index)) {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+    } else if (text.startsWith("/*", index)) {
+      const end = text.indexOf("*/", index + 2);
+      index = end < 0 ? text.length : end + 2;
+    } else {
+      return index;
+    }
+  }
+}
+
+function stringEnd(text: string, start: number): number {
+  let index = start + 1;
+  while (index < text.length && text[index] !== '"')
+    index += text[index] === "\\" ? 2 : 1;
+  if (index >= text.length) throw new Error("unfinished string");
+  return index + 1;
+}
+
+/** The offset just past the value that starts at `start`. */
+function valueEnd(text: string, start: number): number {
+  const first = text[start];
+  if (first === '"') return stringEnd(text, start);
+  if (first === "{" || first === "[") {
+    let index = start + 1;
+    for (;;) {
+      index = skipTrivia(text, index);
+      const next = text[index];
+      if (next === undefined) throw new Error("unfinished value");
+      if (next === "}" || next === "]") return index + 1;
+      index = next === "," || next === ":" ? index + 1 : valueEnd(text, index);
+    }
+  }
+  // A number, true, false or null.
+  let index = start;
+  while (index < text.length && !/[\s,:{}[\]"/]/.test(text[index] as string))
+    index += 1;
+  if (index === start) throw new Error("no value");
+  return index;
+}
+
+/** The value as indented JSON that continues at `depth` levels in. */
+function block(value: unknown, depth: number): string {
+  return JSON.stringify(value, null, 2).replaceAll(
+    "\n",
+    `\n${"  ".repeat(depth)}`,
+  );
+}
+
+/**
+ * Adds a member on its own line at the end of an object that sits `depth`
+ * levels in, after a comma when the member before it has none.
+ */
+function withMember(
+  text: string,
+  object: ObjectSpan,
+  key: string,
+  value: unknown,
+  depth: number,
+): string {
+  const member = `${"  ".repeat(depth)}${JSON.stringify(key)}: ${block(value, depth)}`;
+  let lineStart = object.close;
+  while (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
+    lineStart -= 1;
+  // A closing brace that shares its line moves to one of its own.
+  const ownLine = lineStart === 0 || text[lineStart - 1] === "\n";
+  const at = ownLine ? lineStart : object.close;
+  const added = ownLine
+    ? `${member}\n`
+    : `\n${member}\n${"  ".repeat(depth - 1)}`;
+  const result = text.slice(0, at) + added + text.slice(at);
+  const last = object.members.at(-1);
+  return last === undefined || last.comma !== undefined
+    ? result
+    : `${result.slice(0, last.valueEnd)},${result.slice(last.valueEnd)}`;
+}
+
+/**
+ * Removes a member with the comma that goes with it: its own, or the one
+ * before it when it's the last, so none is left trailing. Lines it filled
+ * go too.
+ */
+function withoutMember(text: string, object: ObjectSpan, key: string): string {
+  const member = found(memberOf(object, key));
+  let start = member.start;
+  let end = member.comma === undefined ? member.valueEnd : member.comma + 1;
+  let lineStart = start;
+  while (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
+    lineStart -= 1;
+  let lineEnd = end;
+  while (text[lineEnd] === " " || text[lineEnd] === "\t") lineEnd += 1;
+  if (text[lineEnd] === "\r") lineEnd += 1;
+  if (
+    (lineStart === 0 || text[lineStart - 1] === "\n") &&
+    text[lineEnd] === "\n"
+  ) {
+    start = lineStart;
+    end = lineEnd + 1;
+  }
+  let result = text.slice(0, start) + text.slice(end);
+  let close = object.close - (end - start);
+  const before = object.members[object.members.indexOf(member) - 1];
+  if (member.comma === undefined && before?.comma !== undefined) {
+    result = result.slice(0, before.comma) + result.slice(before.comma + 1);
+    close -= 1;
+  }
+  // An object left with nothing but white space closes up.
+  return result.slice(object.open + 1, close).trim() === ""
+    ? `${result.slice(0, object.open + 1)}${result.slice(close)}`
+    : result;
+}
+
 // MARK: Codex
 
 const codexHeader = `[mcp_servers.${server}]`;
@@ -852,16 +1250,19 @@ function isTable(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** The settings without the `flockbot` server, or an `mcp_servers` it emptied. */
+/**
+ * The settings without the `flockbot` server, or the server list under `key`
+ * when that emptied it.
+ */
 function withoutFlockbot(
   settings: Record<string, unknown>,
+  key = "mcp_servers",
 ): Record<string, unknown> {
-  if (!isTable(settings.mcp_servers)) return settings;
-  const { [server]: _removed, ...servers } = settings.mcp_servers;
-  const { mcp_servers: _all, ...rest } = settings;
-  return Object.keys(servers).length > 0
-    ? { ...rest, mcp_servers: servers }
-    : rest;
+  const all = settings[key];
+  if (!isTable(all)) return settings;
+  const { [server]: _removed, ...servers } = all;
+  const { [key]: _all, ...rest } = settings;
+  return Object.keys(servers).length > 0 ? { ...rest, [key]: servers } : rest;
 }
 
 /**
@@ -886,11 +1287,11 @@ function writeCodex(
     !isDeepStrictEqual(withoutFlockbot(old), withoutFlockbot(next)) ||
     !isDeepStrictEqual(servers(next)[server], expected(servers(old)[server]))
   )
-    throw codexUnchanged(path);
+    throw unchanged(path);
   writePrivate(path, after);
 }
 
-function codexUnchanged(path: string): SetupError {
+function unchanged(path: string): SetupError {
   return new SetupError(
     `Flockbot couldn't change ${path} safely, so it left the file unchanged.`,
   );
@@ -1193,7 +1594,14 @@ export function disconnectForUninstall(
   const anyway: Setup = { ...setup, claudeDesktopOpen: () => false };
   // The file edits first: the command-line tools can be slow, and the
   // uninstaller stops this command when its time is up.
-  const order: Assistant[] = ["claude-desktop", "codex", "amp", "claude-code"];
+  const order: Assistant[] = [
+    "claude-desktop",
+    "codex",
+    "cursor",
+    "zed",
+    "amp",
+    "claude-code",
+  ];
   return order.map((assistant) => {
     try {
       disconnect(anyway, assistant);

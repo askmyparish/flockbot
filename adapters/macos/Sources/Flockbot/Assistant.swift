@@ -7,6 +7,8 @@ enum Assistant: String, CaseIterable, Identifiable {
   case claudeCode = "claude-code"
   case codex
   case amp
+  case cursor
+  case zed
 
   var id: String { rawValue }
 
@@ -16,6 +18,8 @@ enum Assistant: String, CaseIterable, Identifiable {
     case .claudeCode: "Claude Code"
     case .codex: "ChatGPT & Codex"
     case .amp: "Amp"
+    case .cursor: "Cursor"
+    case .zed: "Zed"
     }
   }
 
@@ -24,7 +28,7 @@ enum Assistant: String, CaseIterable, Identifiable {
   var isCommon: Bool {
     switch self {
     case .claudeDesktop, .claudeCode, .codex: true
-    case .amp: false
+    case .amp, .cursor, .zed: false
     }
   }
 
@@ -34,6 +38,8 @@ enum Assistant: String, CaseIterable, Identifiable {
     case .claudeDesktop, .claudeCode: ["com.anthropic.claudefordesktop"]
     case .codex: ["com.openai.codex", "com.openai.chat"]
     case .amp: ["com.ampcode.amp.macos"]
+    case .cursor: ["com.todesktop.230313mzl4w4u92"]
+    case .zed: ["dev.zed.Zed", "dev.zed.Zed-Preview"]
     }
   }
 
@@ -48,18 +54,18 @@ enum Assistant: String, CaseIterable, Identifiable {
   /// theirs, so they count only with one.
   func isInstalled(commandLine: Bool) -> Bool {
     switch self {
-    case .claudeDesktop: appURL != nil
+    case .claudeDesktop, .cursor, .zed: appURL != nil
     case .claudeCode, .amp: commandLine
     case .codex: appURL != nil || commandLine
     }
   }
 
   /// A running app that launched before `date`, and so still uses the
-  /// configuration from then. Desktop apps read it only at launch; Claude Code
-  /// reads it as each session starts and Amp as each thread does, so they
-  /// never need a restart.
+  /// configuration from then. Most desktop apps read it only at launch. Claude
+  /// Code reads it as each session starts and Amp as each thread does, and Zed
+  /// applies its settings file as it changes, so they never need a restart.
   func appLaunched(before date: Date) -> NSRunningApplication? {
-    guard self != .claudeCode, self != .amp else { return nil }
+    guard self != .claudeCode, self != .amp, self != .zed else { return nil }
     return bundleIdentifiers.lazy
       .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
       .first { ($0.launchDate ?? .distantPast) < date }

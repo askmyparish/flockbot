@@ -4,13 +4,20 @@ Flockbot exposes defined Flocknote operations to a local assistant as a stdio
 MCP server. The connector ships inside the Flockbot apps for Mac
 (`adapters/macos`) and Windows (`adapters/windows`), compiled with Bun from
 `adapters/mcp/src/keychain-main.ts`. The apps add it to Claude Desktop, Claude
-Code, Codex and Amp.
+Code, Codex, Amp, Cursor and Zed.
 
 Amp gets its entry through its own `amp mcp add` command, in its user settings
 (`~/.config/amp/settings.json`), so the app offers Amp once the `amp`
 command-line tool is installed. Those settings apply to threads that run on
 the same computer, in the Amp CLI or on a runner there. Threads in Amp orbs run
 on other machines and do not see the connector.
+
+Cursor and Zed have no command for this, so the connector edits their settings
+files: `mcpServers` in `~/.cursor/mcp.json`, and `context_servers` in Zed's
+`settings.json` (`~/.config/zed/` on a Mac, `%APPDATA%\Zed\` on Windows). It
+changes only the text of its own `flockbot` entry, so comments and layout stay
+as written, and it leaves a file unchanged when it can't check the result.
+Cursor reads its file as it starts; Zed applies a change to its file right away.
 
 Staff sign in in the app. The password goes only to Flocknote and is not saved.
 Every later request uses plain HTTP with the resulting session cookies, which

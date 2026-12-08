@@ -9,7 +9,7 @@ namespace Flockbot;
 
 /// The assistants this app can connect. The connector edits their settings
 /// (see `Connector`); this type only knows how each one looks and runs.
-enum Assistant { ClaudeDesktop, ClaudeCode, Codex, Amp }
+enum Assistant { ClaudeDesktop, ClaudeCode, Codex, Amp, Cursor, Zed }
 
 static class AssistantInfo
 {
@@ -21,7 +21,9 @@ static class AssistantInfo
         Assistant.ClaudeDesktop => "claude-desktop",
         Assistant.ClaudeCode => "claude-code",
         Assistant.Codex => "codex",
-        _ => "amp",
+        Assistant.Amp => "amp",
+        Assistant.Cursor => "cursor",
+        _ => "zed",
     };
 
     public static Assistant? FromId(string id) => All.Cast<Assistant?>().FirstOrDefault(a => a!.Value.Id() == id);
@@ -31,7 +33,9 @@ static class AssistantInfo
         Assistant.ClaudeDesktop => "Claude Desktop",
         Assistant.ClaudeCode => "Claude Code",
         Assistant.Codex => "ChatGPT & Codex",
-        _ => "Amp",
+        Assistant.Amp => "Amp",
+        Assistant.Cursor => "Cursor",
+        _ => "Zed",
     };
 
     /// Whether most people use this assistant. The window lists these, and
@@ -45,10 +49,15 @@ static class AssistantInfo
     {
         Assistant.Codex => ["OpenAI.Codex_", "OpenAI.ChatGPT"],
         Assistant.Amp => ["com.ampcode.amp.windows_"],
+        // Installed outside the Store, so they have no package to find.
+        Assistant.Cursor or Assistant.Zed => [],
         _ => ["Claude_"],
     };
 
     static string LocalAppData => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+    static string Folder(Environment.SpecialFolder parent, string name) =>
+        Path.Combine(Environment.GetFolderPath(parent), name);
 
     /// Whether the assistant is on this computer. The connector reports whether
     /// its command-line tool is installed. Claude Code and Amp are changed
@@ -58,15 +67,20 @@ static class AssistantInfo
         Assistant.ClaudeDesktop => PackageFolder(assistant) != null
             || Directory.Exists(Path.Combine(LocalAppData, "AnthropicClaude")),
         Assistant.ClaudeCode or Assistant.Amp => commandLine,
+        // Cursor and Zed are told apart by the settings folder each one makes
+        // when it first runs, which is also where the connector writes.
+        Assistant.Cursor => Directory.Exists(Folder(Environment.SpecialFolder.UserProfile, ".cursor")),
+        Assistant.Zed => Directory.Exists(Folder(Environment.SpecialFolder.ApplicationData, "Zed")),
         _ => PackageFolder(assistant) != null || commandLine,
     };
 
     /// A running app that started before `time`, and so still uses the
     /// settings from then. Claude Desktop isn't listed: the connector changes
     /// its settings only while it's closed. Claude Code reads them as each
-    /// session starts.
+    /// session starts, Amp as each thread does, and Zed as its file changes.
     public static string? AppStartedBefore(this Assistant assistant, DateTime time)
     {
+        if (assistant == Assistant.Cursor) return CursorStartedBefore(time) ? "Cursor" : null;
         if (assistant != Assistant.Codex) return null;
         foreach (var name in new[] { "ChatGPT", "Codex" })
             foreach (var process in Process.GetProcessesByName(name))
@@ -86,6 +100,27 @@ static class AssistantInfo
                     }
                 }
         return null;
+    }
+
+    /// Cursor reads mcp.json as it starts. Its windows and helpers are all
+    /// processes named Cursor, so one from before the change means the app
+    /// hasn't been reopened since.
+    static bool CursorStartedBefore(DateTime time)
+    {
+        var found = false;
+        foreach (var process in Process.GetProcessesByName("Cursor"))
+            using (process)
+            {
+                try
+                {
+                    if (process.StartTime < time) found = true;
+                }
+                catch (Exception)
+                {
+                    // Gone, or not ours to read.
+                }
+            }
+        return found;
     }
 
     /// Claude Desktop's install folder within a process path: the Store
