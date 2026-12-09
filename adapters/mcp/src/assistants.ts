@@ -1632,7 +1632,11 @@ export function disconnectForUninstall(
   ];
   return order.map((assistant) => {
     try {
-      disconnect(anyway, assistant);
+      // A `flockbot` entry that runs something else belongs to someone else,
+      // as it does for repointMoved, so it stays.
+      const command = registeredCommand(anyway, assistant);
+      if (command !== undefined && isConnector(command))
+        disconnect(anyway, assistant);
       return { assistant };
     } catch (error) {
       return { assistant, error: setupMessage(error) };

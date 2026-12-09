@@ -368,6 +368,7 @@ describe("Claude Desktop settings", () => {
       mcpServers: { flockbot: { command, args: [] }, other: otherServer },
     });
     write(codex(), `[mcp_servers.flockbot]\ncommand = "${command}"\n`);
+    writeJSON(claudeCode(), { mcpServers: { flockbot: { command } } });
     const claudeCalls = installFakeClaude();
     setup = { ...setup, claudeDesktopOpen: () => true };
 
@@ -389,6 +390,25 @@ describe("Claude Desktop settings", () => {
       mcpServers: { other: otherServer },
     });
     expect(registeredCommand(setup, "codex")).toBeUndefined();
+  });
+
+  it("leaves flockbot entries that run something else on uninstall", () => {
+    const other = "/usr/local/bin/someone-elses-server";
+    const desktop = { mcpServers: { flockbot: { command: other } } };
+    const codexText = `[mcp_servers.flockbot]\ncommand = "${other}"\n`;
+    const cursorText = `{"mcpServers":{"flockbot":{"command":"npx","args":["-y","other-flockbot"]}}}`;
+    writeJSON(claudeDesktop(), desktop);
+    write(codex(), codexText);
+    write(join(home, ".cursor/mcp.json"), cursorText);
+    writeJSON(claudeCode(), { mcpServers: { flockbot: { command: other } } });
+    const claudeCalls = installFakeClaude();
+
+    expect(disconnectForUninstall(setup).filter((r) => r.error)).toEqual([]);
+
+    expect(readJSON(claudeDesktop())).toEqual(desktop);
+    expect(read(codex())).toBe(codexText);
+    expect(read(join(home, ".cursor/mcp.json"))).toBe(cursorText);
+    expect(claudeCalls()).toEqual([]);
   });
 });
 
