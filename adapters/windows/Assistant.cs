@@ -137,7 +137,10 @@ static class AssistantInfo
     /// Running processes that would undo a change to this assistant's
     /// settings. Only Claude Desktop saves its in-memory copy over the file
     /// while open, so the connector changes its file only while it's closed.
-    /// Every program in its install folder counts, so its helpers go with it.
+    /// Every claude.exe in its install folder counts, so Electron's helpers,
+    /// which run from the same program, go with it. Other programs there,
+    /// such as the standalone install's Update.exe, may be partway through
+    /// updating Claude and are left alone.
     public static List<Process> AppsBlockingChange(this Assistant assistant)
     {
         var found = new List<Process>();
@@ -146,7 +149,8 @@ static class AssistantInfo
         {
             try
             {
-                if (ClaudeDesktopFolder.IsMatch(process.MainModule?.FileName ?? ""))
+                if (process.ProcessName.Equals("claude", StringComparison.OrdinalIgnoreCase)
+                    && ClaudeDesktopFolder.IsMatch(process.MainModule?.FileName ?? ""))
                 {
                     found.Add(process);
                     continue;
