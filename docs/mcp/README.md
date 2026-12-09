@@ -761,7 +761,7 @@ remain unverified. Existing operation deadlines still apply.
 
 ## Develop and verify
 
-Use Node.js 22.13+ and `bin/setup` for development.
+Use Node.js 22.19+ and `bin/setup` for development.
 
 ```sh
 npm run check
