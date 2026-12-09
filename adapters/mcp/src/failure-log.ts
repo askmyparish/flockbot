@@ -114,11 +114,12 @@ function privateOnWindows(
     "$paths=@($p)+@(Get-ChildItem -LiteralPath $p -Force | ForEach-Object {$_.FullName})",
     "foreach($path in $paths){",
     "$item=Get-Item -LiteralPath $path -Force",
-    "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){exit 1}",
+    "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ($path+' is a link')}",
     "$acl=Get-Acl -LiteralPath $path",
-    "if($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){exit 1}",
+    "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
+    "if($trusted -notcontains $owner){throw ($path+' is owned by '+$owner)}",
     "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
-    "if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value){exit 1}",
+    "if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value){throw ($path+' allows '+$rule.IdentityReference.Value)}",
     "}",
     "}",
   ].join("; ");
@@ -127,7 +128,9 @@ function privateOnWindows(
       `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
       {
-        stdio: ["pipe", "ignore", "ignore"],
+        // PowerShell's errors, such as which entry failed and why, go to the
+        // connector's own stderr, which assistants keep as its log.
+        stdio: ["pipe", "ignore", "inherit"],
         windowsHide: true,
         timeout: 15_000,
       },
