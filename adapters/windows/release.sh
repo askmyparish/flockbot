@@ -54,6 +54,41 @@ fail() {
   exit 1
 }
 
+# The subject of the certificate that signed a Windows program, or nothing
+# when it isn't signed. It reads the signature without checking it against
+# the file or a trusted root; Windows does that when it installs.
+signer_of() {
+  jsign extract --format PEM "$1" > /dev/null 2>&1 || return 0
+  # The signer's certificate is the one in the chain that issued no other.
+  openssl pkcs7 -in "$1.sig.pem" -print_certs -noout |
+    awk '/^subject=/ { s[substr($0, 9)] = 1 } /^issuer=/ { i[substr($0, 8)] = 1 }
+      END { for (x in s) if (!(x in i)) print x }'
+}
+
+# Installed copies take an update only when every file it installs is signed
+# by the same publisher as themselves (Publisher.cs), and quietly skip one
+# that isn't. So before anything is published, check that vpk signed every
+# file each package installs, and the setup programs, with one certificate.
+check_signed() {
+  command -v jsign > /dev/null || fail "Install jsign first: brew install jsign"
+  local check="$out/signatures" subject="" file signer
+  rm -rf "$check"
+  mkdir "$check"
+  for nupkg in "${packages[@]}"; do
+    unzip -q "$nupkg" 'lib/*' -x '*/sq.version' -d "$check/$(basename "$nupkg" .nupkg)"
+  done
+  cp "${setups[@]}" "$check/"
+  while IFS= read -r -d '' file; do
+    signer="$(signer_of "$file")"
+    [[ -n "$signer" ]] || fail "${file#"$check/"} isn't signed. Nothing was published."
+    [[ -z "$subject" || "$signer" == "$subject" ]] ||
+      fail "${file#"$check/"} is signed by $signer, not $subject like the rest."
+    subject="$signer"
+  done < <(find "$check" -type f ! -name '*.sig.pem' -print0)
+  rm -rf "$check"
+  echo "Every program is signed by $subject."
+}
+
 signing=false
 if [[ -n "${FLOCKBOT_SIGNING_ACCOUNT:-}${FLOCKBOT_SIGNING_PROFILE:-}" ]] || ! $dry_run; then
   signing=true
@@ -128,6 +163,7 @@ fi
 packages=("$out"/*.nupkg)
 feeds=("$out"/releases.*.json "$out"/assets.*.json "$out"/RELEASES-*)
 setups=("$out"/*-Setup.exe)
+if $signing; then check_signed; fi
 
 if $dry_run; then
   echo "Dry run of $version: wrote $out. Nothing was uploaded."
