@@ -501,6 +501,28 @@ command = "gh-mcp"
     expect(permissions(codex())).toBe(0o600);
   });
 
+  it("keeps Windows line endings", () => {
+    const before =
+      'model = "o3"\r\n\r\n[mcp_servers.other]\r\ncommand = "other"\r\n';
+    write(codex(), `${before}\r\n\r\n`);
+
+    connect(setup, "codex");
+    expect(read(codex())).toBe(
+      `${before}\r\n[mcp_servers.flockbot]\r\ncommand = "${command}"\r\n`,
+    );
+
+    disconnect(setup, "codex");
+    expect(read(codex())).toBe(before);
+
+    // A table right after the last line, with no blank line between.
+    write(
+      codex(),
+      `model = "o3"\r\n[mcp_servers.flockbot]\r\ncommand = "x"\r\n`,
+    );
+    disconnect(setup, "codex");
+    expect(read(codex())).toBe('model = "o3"');
+  });
+
   it("replaces the old table and its subtables", () => {
     write(
       codex(),
@@ -972,6 +994,20 @@ describe("Cursor and Zed settings", () => {
     expect(() => JSON.parse(read(cursor()))).not.toThrow();
 
     // The comma that Connect added goes with the entry.
+    disconnect(setup, "cursor");
+    expect(read(cursor())).toBe(before);
+  });
+
+  it("matches a file's tab indentation and Windows line endings", () => {
+    const before =
+      '{\r\n\t"mcpServers": {\r\n\t\t"other": { "command": "x" }\r\n\t}\r\n}\r\n';
+    write(cursor(), before);
+
+    connect(setup, "cursor");
+
+    expect(read(cursor())).toBe(
+      `{\r\n\t"mcpServers": {\r\n\t\t"other": { "command": "x" },\r\n\t\t"flockbot": {\r\n\t\t\t"type": "stdio",\r\n\t\t\t"command": "${command}",\r\n\t\t\t"args": []\r\n\t\t}\r\n\t}\r\n}\r\n`,
+    );
     disconnect(setup, "cursor");
     expect(read(cursor())).toBe(before);
   });

@@ -1018,17 +1018,37 @@ function writeSettings(
 function withServer(text: string, key: string, entry: Json): string {
   if (text.replace(/^\uFEFF/, "").trim() === "")
     return `${JSON.stringify({ [key]: { [server]: entry } }, null, 2)}\n`;
+  const layout = layoutOf(text);
   const root = rootObject(text);
   const all = memberOf(root, key);
   if (all === undefined)
-    return withMember(text, root, key, { [server]: entry }, 1);
+    return withMember(text, root, key, { [server]: entry }, 1, layout);
   const servers = objectAt(text, all.valueStart);
   const existing = memberOf(servers, server);
   return existing === undefined
-    ? withMember(text, servers, server, entry, 2)
+    ? withMember(text, servers, server, entry, 2, layout)
     : text.slice(0, existing.valueStart) +
-        block(entry, 2) +
+        block(entry, 2, layout) +
         text.slice(existing.valueEnd);
+}
+
+/** How a file breaks and indents its lines, so the lines added match them. */
+interface Layout {
+  readonly newline: string;
+  readonly indent: string;
+}
+
+/**
+ * The first line break's style, and the first indented line's indentation as
+ * one level: in JSON that's a member of the outermost object. A file without
+ * either gets a line feed and two spaces.
+ */
+function layoutOf(text: string): Layout {
+  const lineFeed = text.indexOf("\n");
+  return {
+    newline: text[lineFeed - 1] === "\r" ? "\r\n" : "\n",
+    indent: /^([ \t]+)\S/m.exec(text)?.[1] ?? "  ",
+  };
 }
 
 /** One `"key": value` of an object in JSON text, as offsets into it. */
@@ -1139,10 +1159,10 @@ function valueEnd(text: string, start: number): number {
 }
 
 /** The value as indented JSON that continues at `depth` levels in. */
-function block(value: unknown, depth: number): string {
-  return JSON.stringify(value, null, 2).replaceAll(
+function block(value: unknown, depth: number, layout: Layout): string {
+  return JSON.stringify(value, null, layout.indent).replaceAll(
     "\n",
-    `\n${"  ".repeat(depth)}`,
+    `${layout.newline}${layout.indent.repeat(depth)}`,
   );
 }
 
@@ -1156,8 +1176,10 @@ function withMember(
   key: string,
   value: unknown,
   depth: number,
+  layout: Layout,
 ): string {
-  const member = `${"  ".repeat(depth)}${JSON.stringify(key)}: ${block(value, depth)}`;
+  const { newline, indent } = layout;
+  const member = `${indent.repeat(depth)}${JSON.stringify(key)}: ${block(value, depth, layout)}`;
   let lineStart = object.close;
   while (text[lineStart - 1] === " " || text[lineStart - 1] === "\t")
     lineStart -= 1;
@@ -1165,8 +1187,8 @@ function withMember(
   const ownLine = lineStart === 0 || text[lineStart - 1] === "\n";
   const at = ownLine ? lineStart : object.close;
   const added = ownLine
-    ? `${member}\n`
-    : `\n${member}\n${"  ".repeat(depth - 1)}`;
+    ? `${member}${newline}`
+    : `${newline}${member}${newline}${indent.repeat(depth - 1)}`;
   const result = text.slice(0, at) + added + text.slice(at);
   const last = object.members.at(-1);
   return last === undefined || last.comma !== undefined
@@ -1251,12 +1273,14 @@ function connectCodex(setup: Setup): void {
   const section = codexSection(lines);
   if (section !== undefined)
     lines.splice(section.start, section.end - section.start);
+  const { newline } = layoutOf(text);
   let result = withoutTrailingBlankLines(lines.join("\n"));
-  if (result !== "") result += result.endsWith("\n") ? "\n" : "\n\n";
+  if (result !== "")
+    result += result.endsWith("\n") ? newline : newline + newline;
   writeCodex(
     path,
     text,
-    `${result}${codexHeader}\n${codexCommandLine(setup)}\n`,
+    `${result}${codexHeader}${newline}${codexCommandLine(setup)}${newline}`,
     () => ({ command: setup.command }),
   );
 }
@@ -1584,10 +1608,12 @@ function resolved(path: string, links = 0): string {
   return resolved(resolve(dirname(path), target), links + 1);
 }
 
+/**
+ * Ends the text after its last line's break, if it has one. Line edits that
+ * split on line feeds can leave a lone carriage return there too.
+ */
 function withoutTrailingBlankLines(text: string): string {
-  let result = text;
-  while (result.endsWith("\n\n")) result = result.slice(0, -1);
-  return result;
+  return text.replace(/(\r?\n)[\r\n]*$|\r$/, "$1");
 }
 
 function writeJSON(path: string, root: Json): void {
