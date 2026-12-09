@@ -30,6 +30,9 @@ import {
 
 const command = "/Applications/Flockbot.app/Contents/MacOS/flockbot-mcp";
 const asRoot = process.getuid?.() === 0;
+// The stand-in claude and amp are bash and Node scripts, which Windows won't
+// run as claude.exe or amp. What they check doesn't depend on the platform.
+const scriptedCLIs = process.platform === "win32";
 const moved =
   "/Users/someone/Downloads/Flockbot.app/Contents/MacOS/flockbot-mcp";
 const otherServer = { command: "/usr/local/bin/other", args: ["--flag"] };
@@ -70,7 +73,11 @@ const writeJSON = (path: string, value: unknown) =>
   write(path, JSON.stringify(value));
 const readJSON = (path: string) =>
   JSON.parse(read(path)) as Record<string, unknown>;
-const permissions = (path: string) => statSync(path).mode & 0o777;
+/** Owner-only on a Mac; Windows has no mode bits, so files keep the profile's ACL. */
+function expectOwnerOnly(path: string): void {
+  if (process.platform !== "win32")
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+}
 const connected = (assistant: keyof ReturnType<typeof assistantStates>) =>
   assistantStates(setup)[assistant].connected;
 
@@ -201,7 +208,7 @@ describe("Claude Desktop settings", () => {
       mcpServers: { other: otherServer, flockbot: { command, args: [] } },
     });
     expect(connected("claude-desktop")).toBe(true);
-    expect(permissions(claudeDesktop())).toBe(0o600);
+    expectOwnerOnly(claudeDesktop());
   });
 
   it("keeps numbers exactly as written in other settings", () => {
@@ -291,7 +298,7 @@ describe("Claude Desktop settings", () => {
 
     connect(setup, "codex");
 
-    expect(readlinkSync(codex())).toBe("../dotfiles/codex.toml");
+    expect(readlinkSync(codex())).toBe(join("..", "dotfiles", "codex.toml"));
     expect(read(target)).toContain("[mcp_servers.flockbot]");
     expect(connected("codex")).toBe(true);
   });
@@ -362,35 +369,38 @@ describe("Claude Desktop settings", () => {
     expect(existsSync(claudeDesktop())).toBe(false);
   });
 
-  it("removes every entry for an uninstall, even with Claude open", () => {
-    writeJSON(claudeDesktop(), {
-      theme: "dark",
-      mcpServers: { flockbot: { command, args: [] }, other: otherServer },
-    });
-    write(codex(), `[mcp_servers.flockbot]\ncommand = "${command}"\n`);
-    writeJSON(claudeCode(), { mcpServers: { flockbot: { command } } });
-    const claudeCalls = installFakeClaude();
-    setup = { ...setup, claudeDesktopOpen: () => true };
+  it.skipIf(scriptedCLIs)(
+    "removes every entry for an uninstall, even with Claude open",
+    () => {
+      writeJSON(claudeDesktop(), {
+        theme: "dark",
+        mcpServers: { flockbot: { command, args: [] }, other: otherServer },
+      });
+      write(codex(), `[mcp_servers.flockbot]\ncommand = "${command}"\n`);
+      writeJSON(claudeCode(), { mcpServers: { flockbot: { command } } });
+      const claudeCalls = installFakeClaude();
+      setup = { ...setup, claudeDesktopOpen: () => true };
 
-    expect(disconnectForUninstall(setup)).toEqual([
-      // The file edits come before Claude Code's CLI, which can be slow.
-      { assistant: "claude-desktop" },
-      { assistant: "codex" },
-      { assistant: "cursor" },
-      { assistant: "zed" },
-      { assistant: "vscode" },
-      { assistant: "amp" },
-      { assistant: "claude-code" },
-    ]);
-    expect(claudeCalls()).toEqual([
-      ["mcp", "remove", "--scope", "user", "flockbot"],
-    ]);
-    expect(readJSON(claudeDesktop())).toEqual({
-      theme: "dark",
-      mcpServers: { other: otherServer },
-    });
-    expect(registeredCommand(setup, "codex")).toBeUndefined();
-  });
+      expect(disconnectForUninstall(setup)).toEqual([
+        // The file edits come before Claude Code's CLI, which can be slow.
+        { assistant: "claude-desktop" },
+        { assistant: "codex" },
+        { assistant: "cursor" },
+        { assistant: "zed" },
+        { assistant: "vscode" },
+        { assistant: "amp" },
+        { assistant: "claude-code" },
+      ]);
+      expect(claudeCalls()).toEqual([
+        ["mcp", "remove", "--scope", "user", "flockbot"],
+      ]);
+      expect(readJSON(claudeDesktop())).toEqual({
+        theme: "dark",
+        mcpServers: { other: otherServer },
+      });
+      expect(registeredCommand(setup, "codex")).toBeUndefined();
+    },
+  );
 
   it("leaves flockbot entries that run something else on uninstall", () => {
     const other = "/usr/local/bin/someone-elses-server";
@@ -498,7 +508,7 @@ command = "gh-mcp"
       `model = "o3"\n\n[mcp_servers.other]\ncommand = "other"\n\n[mcp_servers.flockbot]\ncommand = "${command}"\n`,
     );
     expect(connected("codex")).toBe(true);
-    expect(permissions(codex())).toBe(0o600);
+    expectOwnerOnly(codex());
   });
 
   it("keeps Windows line endings", () => {
@@ -698,73 +708,88 @@ describe("Claude Code settings", () => {
       mcpServers: { flockbot: originalClaudeCodeEntry },
     });
 
-  it("connects through its own CLI and reports the CLI as installed", () => {
-    const calls = installFakeClaude();
-    expect(assistantStates(setup)["claude-code"].commandLine).toBe(true);
+  it.skipIf(scriptedCLIs)(
+    "connects through its own CLI and reports the CLI as installed",
+    () => {
+      const calls = installFakeClaude();
+      expect(assistantStates(setup)["claude-code"].commandLine).toBe(true);
 
-    connect(setup, "claude-code");
+      connect(setup, "claude-code");
 
-    expect(calls()).toEqual([
-      ["mcp", "remove", "--scope", "user", "flockbot"],
-      ["mcp", "add", "--scope", "user", "flockbot", "--", command],
-    ]);
-  });
+      expect(calls()).toEqual([
+        ["mcp", "remove", "--scope", "user", "flockbot"],
+        ["mcp", "add", "--scope", "user", "flockbot", "--", command],
+      ]);
+    },
+  );
 
-  it("repoints while keeping the rest of the entry", () => {
-    const calls = installFakeClaude();
-    writeEntry();
+  it.skipIf(scriptedCLIs)(
+    "repoints while keeping the rest of the entry",
+    () => {
+      const calls = installFakeClaude();
+      writeEntry();
 
-    repoint(setup, "claude-code");
+      repoint(setup, "claude-code");
 
-    expect(calls().map((call) => call.slice(0, 4))).toEqual([
-      ["mcp", "remove", "--scope", "user"],
-      ["mcp", "add-json", "--scope", "user"],
-    ]);
-    expect(addedEntry(calls()[1])).toEqual({
-      ...originalClaudeCodeEntry,
-      command,
-    });
-    expect(existsSync(claudeCodeBackup())).toBe(false);
-  });
+      expect(calls().map((call) => call.slice(0, 4))).toEqual([
+        ["mcp", "remove", "--scope", "user"],
+        ["mcp", "add-json", "--scope", "user"],
+      ]);
+      expect(addedEntry(calls()[1])).toEqual({
+        ...originalClaudeCodeEntry,
+        command,
+      });
+      expect(existsSync(claudeCodeBackup())).toBe(false);
+    },
+  );
 
-  it("reads an entry after a byte order mark and keeps its numbers exactly", () => {
-    const calls = installFakeClaude();
-    write(
-      claudeCode(),
-      `\uFEFF{"mcpServers": {"flockbot": {"command": "${moved}", "timeout": 9007199254740993}}}`,
-    );
+  it.skipIf(scriptedCLIs)(
+    "reads an entry after a byte order mark and keeps its numbers exactly",
+    () => {
+      const calls = installFakeClaude();
+      write(
+        claudeCode(),
+        `\uFEFF{"mcpServers": {"flockbot": {"command": "${moved}", "timeout": 9007199254740993}}}`,
+      );
 
-    repoint(setup, "claude-code");
+      repoint(setup, "claude-code");
 
-    expect(calls()[1]?.at(-1)).toBe(
-      `{"command":"${command}","timeout":9007199254740993}`,
-    );
-  });
+      expect(calls()[1]?.at(-1)).toBe(
+        `{"command":"${command}","timeout":9007199254740993}`,
+      );
+    },
+  );
 
-  it("restores the original entry when adding the new one fails", () => {
-    const calls = installFakeClaude(1);
-    writeEntry();
+  it.skipIf(scriptedCLIs)(
+    "restores the original entry when adding the new one fails",
+    () => {
+      const calls = installFakeClaude(1);
+      writeEntry();
 
-    expect(() => repoint(setup, "claude-code")).toThrow(
-      "Claude Code couldn't update Flockbot's connection. Check that the claude command works in Terminal, then try again.",
-    );
+      expect(() => repoint(setup, "claude-code")).toThrow(
+        "Claude Code couldn't update Flockbot's connection. Check that the claude command works in Terminal, then try again.",
+      );
 
-    expect(calls()).toHaveLength(3);
-    expect(addedEntry(calls()[2])).toEqual(originalClaudeCodeEntry);
-    expect(existsSync(claudeCodeBackup())).toBe(false);
-  });
+      expect(calls()).toHaveLength(3);
+      expect(addedEntry(calls()[2])).toEqual(originalClaudeCodeEntry);
+      expect(existsSync(claudeCodeBackup())).toBe(false);
+    },
+  );
 
-  it("keeps an owner-only backup when the entry is lost", () => {
-    installFakeClaude(2);
-    writeEntry();
+  it.skipIf(scriptedCLIs)(
+    "keeps an owner-only backup when the entry is lost",
+    () => {
+      installFakeClaude(2);
+      writeEntry();
 
-    expect(() => repoint(setup, "claude-code")).toThrow(
-      `Its previous settings are saved in ${claudeCodeBackup()}.`,
-    );
+      expect(() => repoint(setup, "claude-code")).toThrow(
+        `Its previous settings are saved in ${claudeCodeBackup()}.`,
+      );
 
-    expect(readJSON(claudeCodeBackup())).toEqual(originalClaudeCodeEntry);
-    expect(permissions(claudeCodeBackup())).toBe(0o600);
-  });
+      expect(readJSON(claudeCodeBackup())).toEqual(originalClaudeCodeEntry);
+      expectOwnerOnly(claudeCodeBackup());
+    },
+  );
 
   it("keeps Claude Code's own output, which can repeat the entry, out of messages", () => {
     installFakeClaude(1);
@@ -780,7 +805,7 @@ describe("Claude Code settings", () => {
   });
 
   // Root ignores the permissions this test relies on.
-  it.skipIf(asRoot)(
+  it.skipIf(asRoot || scriptedCLIs)(
     "reports a successful update when the backup can't be removed",
     () => {
       installFakeClaude(0, { lockBackup: true });
@@ -818,30 +843,33 @@ describe("Amp settings", () => {
       "amp.mcpServers": { flockbot, other: otherServer },
     });
 
-  it("connects through its own CLI, away from any project's settings", () => {
-    const calls = installFakeAmp();
-    expect(assistantStates(setup).amp).toEqual({
-      connected: false,
-      commandLine: true,
-    });
-    writeEntry();
+  it.skipIf(scriptedCLIs)(
+    "connects through its own CLI, away from any project's settings",
+    () => {
+      const calls = installFakeAmp();
+      expect(assistantStates(setup).amp).toEqual({
+        connected: false,
+        commandLine: true,
+      });
+      writeEntry();
 
-    connect(setup, "amp");
+      connect(setup, "amp");
 
-    expect(calls().map((call) => call.args)).toEqual([
-      ["mcp", "remove", "flockbot"],
-      ["mcp", "add", "flockbot", "--", command],
-    ]);
-    // `amp mcp remove` prefers the settings of the folder it runs in.
-    for (const call of calls()) {
-      expect(call.files).toEqual([]);
-      expect(existsSync(call.cwd)).toBe(false);
-    }
-    expect(readJSON(ampSettings())).toEqual({
-      "amp.mcpServers": { other: otherServer, flockbot: { command } },
-    });
-    expect(connected("amp")).toBe(true);
-  });
+      expect(calls().map((call) => call.args)).toEqual([
+        ["mcp", "remove", "flockbot"],
+        ["mcp", "add", "flockbot", "--", command],
+      ]);
+      // `amp mcp remove` prefers the settings of the folder it runs in.
+      for (const call of calls()) {
+        expect(call.files).toEqual([]);
+        expect(existsSync(call.cwd)).toBe(false);
+      }
+      expect(readJSON(ampSettings())).toEqual({
+        "amp.mcpServers": { other: otherServer, flockbot: { command } },
+      });
+      expect(connected("amp")).toBe(true);
+    },
+  );
 
   it("reads settings with comments and trailing commas, wherever Amp keeps them", () => {
     const jsonc = join(home, ".config/amp/settings.jsonc");
@@ -871,46 +899,55 @@ describe("Amp settings", () => {
     expect(connected("amp")).toBe(false);
   });
 
-  it("disconnects only Flockbot, and asks nothing of a CLI without an entry", () => {
-    disconnect(setup, "amp");
-    const calls = installFakeAmp();
-    disconnect(setup, "amp");
-    expect(calls()).toEqual([]);
+  it.skipIf(scriptedCLIs)(
+    "disconnects only Flockbot, and asks nothing of a CLI without an entry",
+    () => {
+      disconnect(setup, "amp");
+      const calls = installFakeAmp();
+      disconnect(setup, "amp");
+      expect(calls()).toEqual([]);
 
-    writeEntry({ command });
-    disconnect(setup, "amp");
+      writeEntry({ command });
+      disconnect(setup, "amp");
 
-    expect(calls().map((call) => call.args)).toEqual([
-      ["mcp", "remove", "flockbot"],
-    ]);
-    expect(readJSON(ampSettings())).toEqual({
-      "amp.mcpServers": { other: otherServer },
-    });
-  });
+      expect(calls().map((call) => call.args)).toEqual([
+        ["mcp", "remove", "flockbot"],
+      ]);
+      expect(readJSON(ampSettings())).toEqual({
+        "amp.mcpServers": { other: otherServer },
+      });
+    },
+  );
 
-  it("repoints while keeping the entry's arguments and environment", () => {
-    const calls = installFakeAmp();
-    writeEntry();
+  it.skipIf(scriptedCLIs)(
+    "repoints while keeping the entry's arguments and environment",
+    () => {
+      const calls = installFakeAmp();
+      writeEntry();
 
-    expect(repointMoved(setup)).toEqual([
-      { assistant: "amp", changedAt: expect.any(Number) },
-    ]);
+      expect(repointMoved(setup)).toEqual([
+        { assistant: "amp", changedAt: expect.any(Number) },
+      ]);
 
-    expect(calls()[1]?.args).toEqual([
-      "mcp",
-      "add",
-      "flockbot",
-      "--env",
-      "KEEP=a=b",
-      "--",
-      command,
-      "--flag",
-      "two words",
-    ]);
-    expect(readJSON(ampSettings())).toEqual({
-      "amp.mcpServers": { other: otherServer, flockbot: { ...entry, command } },
-    });
-  });
+      expect(calls()[1]?.args).toEqual([
+        "mcp",
+        "add",
+        "flockbot",
+        "--env",
+        "KEEP=a=b",
+        "--",
+        command,
+        "--flag",
+        "two words",
+      ]);
+      expect(readJSON(ampSettings())).toEqual({
+        "amp.mcpServers": {
+          other: otherServer,
+          flockbot: { ...entry, command },
+        },
+      });
+    },
+  );
 
   it("leaves an entry its CLI can't write back in full for Connect to replace", () => {
     const calls = installFakeAmp();
@@ -961,7 +998,7 @@ describe("Cursor and Zed settings", () => {
     write(cursor(), "");
     connect(setup, "cursor");
     expect(read(cursor())).toBe(expected);
-    expect(permissions(cursor())).toBe(0o600);
+    expectOwnerOnly(cursor());
     expect(connected("cursor")).toBe(true);
 
     rmSync(cursor());
@@ -1157,7 +1194,7 @@ describe("VS Code settings", () => {
   }
 }
 `);
-    expect(permissions(copilot())).toBe(0o600);
+    expectOwnerOnly(copilot());
     expect(connected("vscode")).toBe(true);
   });
 
@@ -1437,6 +1474,7 @@ describe("on Windows", () => {
     expect(states["claude-code"].commandLine).toBe(true);
     expect(states.codex.commandLine).toBe(true);
 
+    if (scriptedCLIs) return;
     connect(windows(), "claude-code");
     expect(read(join(home, "claude-calls.log"))).toContain(exe);
   });
