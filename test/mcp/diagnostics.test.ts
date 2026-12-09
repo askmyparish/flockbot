@@ -11,13 +11,11 @@ import {
   beginAuthDiagnosis,
   endAuthDiagnosis,
   failureDiagnostic,
-  receiveDiagnostic,
   diagnosticOperationId,
   safeDiagnostic,
   responseError,
   verboseDiagnostic,
   safeVerboseDiagnostic,
-  receiveVerboseDiagnostic,
 } from "../../adapters/mcp/src/diagnostics.js";
 
 describe("shared diagnostic transport contract", () => {
@@ -297,7 +295,6 @@ describe("shared diagnostic transport contract", () => {
         });
       },
       undefined,
-      false,
       true,
     );
     expect(sanitizePayload("x".repeat(1024 * 1024 + 1), "html")).toEqual({
@@ -429,7 +426,6 @@ describe("shared diagnostic transport contract", () => {
           expect(JSON.stringify(sanitized)).not.toContain("EXCLUDE_ME_73");
         },
         undefined,
-        false,
         true,
       );
     }
@@ -467,7 +463,6 @@ describe("shared diagnostic transport contract", () => {
           expect(JSON.stringify(sanitized)).not.toContain("EXCLUDE_ME_73");
         },
         undefined,
-        false,
         true,
       );
     },
@@ -531,7 +526,6 @@ describe("shared diagnostic transport contract", () => {
         expect(safeVerboseDiagnostic(result)).toEqual(result);
       },
       undefined,
-      false,
       true,
     );
   });
@@ -607,7 +601,6 @@ describe("shared diagnostic transport contract", () => {
           });
         },
         undefined,
-        false,
         true,
       );
     },
@@ -665,7 +658,6 @@ describe("shared diagnostic transport contract", () => {
           );
         },
         undefined,
-        false,
         true,
       );
     },
@@ -702,7 +694,6 @@ describe("shared diagnostic transport contract", () => {
         expect(JSON.stringify(result)).not.toContain("EXCLUDE_ME_73");
       },
       undefined,
-      false,
       true,
     );
   });
@@ -786,12 +777,11 @@ describe("shared diagnostic transport contract", () => {
         );
       },
       undefined,
-      false,
       true,
     );
   });
 
-  it("isolates concurrent opt-ins, rejects foreign records and retains multiple owner replies", async () => {
+  it("isolates concurrent opt-ins", async () => {
     const result = await Promise.all(
       [false, true, false].map((verbose) =>
         runDiagnostic(
@@ -807,7 +797,6 @@ describe("shared diagnostic transport contract", () => {
             return verboseDiagnostic("success");
           },
           undefined,
-          false,
           verbose,
         ),
       ),
@@ -815,47 +804,6 @@ describe("shared diagnostic transport contract", () => {
     expect(result[0]).toBeUndefined();
     expect(result[2]).toBeUndefined();
     expect(result[1]?.exchanges).toHaveLength(1);
-    runDiagnostic(
-      "member",
-      () => {
-        receiveVerboseDiagnostic(result[1]);
-        expect(verboseDiagnostic("success")).toMatchObject({
-          available: false,
-          exchanges: [],
-        });
-      },
-      undefined,
-      false,
-      true,
-    );
-    runDiagnostic(
-      "member",
-      () => {
-        for (const email of ["alex@example.test", "lee@example.test"]) {
-          receiveVerboseDiagnostic(
-            runDiagnostic(
-              "member",
-              () => {
-                recordResponse(
-                  "user/301/profile",
-                  "GET",
-                  { contentType: "json", data: { email } },
-                  1,
-                );
-                return verboseDiagnostic("success");
-              },
-              diagnosticOperationId(),
-              true,
-              true,
-            ),
-          );
-        }
-        expect(verboseDiagnostic("success")?.exchanges).toHaveLength(2);
-      },
-      undefined,
-      false,
-      true,
-    );
   });
 
   it("omits unsupported payloads and filters incoming stored or IPC captures again", () => {
@@ -902,7 +850,6 @@ describe("shared diagnostic transport contract", () => {
         expect(JSON.stringify(sanitized)).toContain("alex@example.test");
       },
       undefined,
-      false,
       true,
     );
   });
@@ -965,7 +912,7 @@ describe("shared diagnostic transport contract", () => {
     });
   });
 
-  it("keeps concurrent operations isolated and rejects cross-operation IPC metadata", async () => {
+  it("keeps concurrent operations isolated", async () => {
     const results = await Promise.all(
       ["member", "groups"].map((name) =>
         runDiagnostic(name as "member" | "groups", async () => {
@@ -988,47 +935,33 @@ describe("shared diagnostic transport contract", () => {
     expect(results[0]?.operationId).not.toBe(results[1]?.operationId);
     expect(results[0]?.events[0]?.endpoint).toBe("user/{id}/profile");
     expect(results[1]?.events[0]?.endpoint).toBe("navigation/groups");
-    runDiagnostic("member", () => {
-      receiveDiagnostic(results[1]);
-      expect(failureDiagnostic(new Error()).events).toEqual([]);
-    });
   });
 
-  it("uses the actual older owner identity and strips unrecognized metadata", () => {
+  it("strips unrecognized metadata from stored records", () => {
     runDiagnostic("member", () => {
-      const error = new FlockbotError(
-        "invalid_response",
-        undefined,
-        undefined,
-        undefined,
-        "expected_object",
+      const result = failureDiagnostic(
+        new FlockbotError(
+          "invalid_response",
+          undefined,
+          undefined,
+          undefined,
+          "expected_object",
+        ),
       );
-      const remote = runDiagnostic(
-        "member",
-        () => failureDiagnostic(error),
-        diagnosticOperationId(),
-        true,
-      );
-      remote.browserRuntime = { version: "0.1.0", fingerprint: "a".repeat(64) };
-      receiveDiagnostic({
-        ...remote,
+      // Records saved by older versions may still carry browserRuntime.
+      const stored = safeDiagnostic({
+        ...result,
         private: "PRIVATE",
-        failure: { ...remote.failure, body: "PRIVATE" },
+        browserRuntime: null,
+        failure: { ...result.failure, body: "PRIVATE" },
       });
-      const result = failureDiagnostic(error);
-      expect(result.browserRuntime).toEqual(remote.browserRuntime);
-      expect(result.runtime.version).not.toBe("0.1.0");
-      expect(JSON.stringify(result)).not.toContain("PRIVATE");
+      expect(stored).toEqual(result);
       expect(
         safeDiagnostic({
           ...result,
           failure: { ...result.failure, reason: "PRIVATE" },
         }),
       ).toBeUndefined();
-    });
-    runDiagnostic("member", () => {
-      receiveDiagnostic(undefined);
-      expect(failureDiagnostic(new Error()).browserRuntime).toBeNull();
     });
   });
 });

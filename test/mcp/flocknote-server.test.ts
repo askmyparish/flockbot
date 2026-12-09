@@ -378,7 +378,6 @@ describe("Flocknote MCP contract", () => {
         expect(diagnostic).toMatchObject({
           operation: name,
           traceSaved: true,
-          browserRuntime: null,
         });
         expect(diagnostic?.failure).toMatchObject({
           reason:

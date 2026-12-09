@@ -76,7 +76,6 @@ function verboseRecord() {
       return value;
     },
     undefined,
-    false,
     true,
   );
 }

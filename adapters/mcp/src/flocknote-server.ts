@@ -421,7 +421,6 @@ export function createFlocknoteServer(
         }
       },
       undefined,
-      false,
       verbose,
     );
   const groupId = z

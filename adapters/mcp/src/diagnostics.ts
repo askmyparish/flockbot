@@ -153,7 +153,6 @@ export const diagnosticSchema = z.object({
   observedAt: z.string().datetime(),
   operation: z.enum(operations),
   runtime: identitySchema,
-  browserRuntime: identitySchema.nullable(),
   authentication: authSchema,
   events: z.array(eventSchema).max(30),
   failure: eventSchema,
@@ -174,7 +173,6 @@ const verboseSchema = diagnosticSchema
     observedAt: true,
     operation: true,
     runtime: true,
-    browserRuntime: true,
     truncated: true,
     traceSaved: true,
   })
@@ -212,13 +210,10 @@ interface Trace {
   authentication: FailureDiagnostic["authentication"];
   events: DiagnosticEvent[];
   failure?: DiagnosticEvent;
-  remote?: FailureDiagnostic;
-  browser: boolean;
   truncated: boolean;
   validationResponse?: DiagnosticEvent | undefined;
   verbose: boolean;
   exchanges: VerboseDiagnostic["exchanges"];
-  remoteVerbose?: VerboseDiagnostic;
   verboseAvailable: boolean;
 }
 const traces = new AsyncLocalStorage<Trace>();
@@ -229,7 +224,6 @@ export function runDiagnostic<T>(
   operation: DiagnosticOperation,
   work: () => T,
   operationId?: string,
-  browser = false,
   verbose = false,
 ): T {
   const suppliedId = z.string().uuid().safeParse(operationId);
@@ -242,7 +236,6 @@ export function runDiagnostic<T>(
       phase: "operation",
       authentication: "not_attempted",
       events: [],
-      browser,
       truncated: false,
       verbose,
       exchanges: [],
@@ -413,9 +406,7 @@ function errorEvent(error: unknown, trace: Trace): DiagnosticEvent {
           ? "connection"
           : error instanceof FlockbotError && reason.success
             ? "validation"
-            : trace.browser
-              ? "connection"
-              : "tool",
+            : "tool",
     phase: trace.phase,
     elapsedMs: Math.max(0, performance.now() - trace.started),
     code: code.success ? code.data : "connector_unavailable",
@@ -465,7 +456,7 @@ export function endAuthDiagnosis(
   }
 }
 
-/** Treat IPC diagnostics as untrusted and strip everything outside the schema. */
+/** Treat stored diagnostics as untrusted and strip everything outside the schema. */
 export function safeDiagnostic(value: unknown): FailureDiagnostic | undefined {
   try {
     const parsed = diagnosticSchema.safeParse(value);
@@ -480,32 +471,21 @@ export function safeDiagnostic(value: unknown): FailureDiagnostic | undefined {
   return undefined;
 }
 
-export function receiveDiagnostic(value: unknown): void {
-  const trace = traces.getStore();
-  const diagnostic = safeDiagnostic(value);
-  if (trace && diagnostic?.operationId === trace.operationId)
-    trace.remote = diagnostic;
-}
-
 export function failureDiagnostic(error: unknown): FailureDiagnostic {
   const trace = traces.getStore();
   if (!trace) throw new Error("Diagnostic context required");
   captureFailure(error);
-  const remote = trace.remote;
   const diagnostic: FailureDiagnostic = {
     version: 1,
     operationId: trace.operationId,
     observedAt: trace.observedAt,
     operation: trace.operation,
     runtime: diagnosticRuntime,
-    browserRuntime: trace.browser
-      ? diagnosticRuntime
-      : (remote?.browserRuntime ?? null),
-    authentication: remote?.authentication ?? trace.authentication,
-    events: remote?.events ?? [...trace.events],
-    failure: remote?.failure ?? trace.failure ?? errorEvent(error, trace),
+    authentication: trace.authentication,
+    events: [...trace.events],
+    failure: trace.failure ?? errorEvent(error, trace),
     final: errorEvent(error, trace),
-    truncated: remote?.truncated ?? trace.truncated,
+    truncated: trace.truncated,
     traceSaved: false,
   };
   while (
@@ -550,23 +530,6 @@ export function safeVerboseDiagnostic(
   return undefined;
 }
 
-export function receiveVerboseDiagnostic(value: unknown): void {
-  const trace = traces.getStore();
-  if (!trace?.verbose) return;
-  const record = safeVerboseDiagnostic(value);
-  if (
-    record?.operationId === trace.operationId &&
-    (record.operation === trace.operation ||
-      (trace.operation === "connect" && record.operation === "status"))
-  ) {
-    trace.remoteVerbose = record;
-    trace.exchanges.push(...record.exchanges);
-    trace.truncated ||= record.truncated;
-    trace.verboseAvailable &&= record.available;
-    boundExchanges(trace);
-  } else trace.verboseAvailable = false;
-}
-
 export function verboseDiagnostic(
   outcome: "success" | "failure",
   diagnostic?: FailureDiagnostic,
@@ -574,7 +537,6 @@ export function verboseDiagnostic(
   try {
     const trace = traces.getStore();
     if (!trace?.verbose) return;
-    const remote = trace.remoteVerbose;
     const record: VerboseDiagnostic = {
       version: 2,
       kind: "verbose",
@@ -582,13 +544,10 @@ export function verboseDiagnostic(
       observedAt: trace.observedAt,
       operation: trace.operation,
       runtime: diagnosticRuntime,
-      browserRuntime: trace.browser
-        ? diagnosticRuntime
-        : (remote?.browserRuntime ?? diagnostic?.browserRuntime ?? null),
       outcome,
-      available: trace.verboseAvailable && (remote?.available ?? true),
+      available: trace.verboseAvailable,
       exchanges: [...trace.exchanges],
-      truncated: trace.truncated || (remote?.truncated ?? false),
+      truncated: trace.truncated,
       traceSaved: false,
       // Exchange events already carry the request history; retain only the two
       // failure/disposition events here to keep the 32-event operation bound.
