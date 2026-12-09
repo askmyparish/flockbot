@@ -46,6 +46,14 @@ function regular(entry: Stats): void {
     throw new Error("Diagnostic storage unavailable");
 }
 
+/**
+ * Folders whose ACL this process has checked, by file identity, so a folder
+ * replaced since then is checked again. Once a folder passes, only the user,
+ * SYSTEM and Administrators can change its ACL or add to it, and files made
+ * in it inherit it, so each save needn't start PowerShell again.
+ */
+const privateFolders = new Set<string>();
+
 async function prepare(directory: string): Promise<void> {
   const root = parse(directory).root;
   let current = root;
@@ -65,7 +73,8 @@ async function prepare(directory: string): Promise<void> {
     if (!entry.isDirectory() || entry.isSymbolicLink())
       throw new Error("Diagnostic storage unavailable");
   }
-  privateEntry(lstatSync(directory));
+  const folder = lstatSync(directory);
+  privateEntry(folder);
   for (const name of [
     ...names,
     "writer.sqlite-journal",
@@ -77,11 +86,12 @@ async function prepare(directory: string): Promise<void> {
   }
   // Mode bits don't make anything private on Windows, and verbose records can
   // hold member names and emails, so check the folder's ACL there instead.
-  if (
-    process.platform === "win32" &&
-    !(await privateOnWindows(directory, created))
-  )
+  if (process.platform !== "win32") return;
+  const identity = `${folder.dev}:${folder.ino}`;
+  if (privateFolders.has(identity)) return;
+  if (!(await privateOnWindows(directory, created)))
     throw new Error("Diagnostic storage unavailable");
+  privateFolders.add(identity);
 }
 
 /**
