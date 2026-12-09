@@ -55,7 +55,9 @@ if [[ -f "$package/sparkle-public-key" ]]; then
   updates="<key>SUFeedURL</key><string>$feed</string>
   <key>SUPublicEDKey</key><string>$(tr -d '[:space:]' < "$package/sparkle-public-key")</string>
   <key>SUEnableAutomaticChecks</key><true/>
-  <key>SUAutomaticallyUpdate</key><true/>"
+  <key>SUAutomaticallyUpdate</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SURequireSignedFeed</key><true/>"
 fi
 
 cat > "$app/Contents/Info.plist" <<PLIST
