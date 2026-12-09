@@ -30,6 +30,14 @@ repo="askmyparish/flockbot"
 # The release Flockbot.csproj names as the update feed.
 feed_tag="windows-feed"
 
+# Whether the feed's release has an asset with this exact name. An upload
+# that stopped partway leaves the release without its feed lists, because
+# `gh release upload --clobber` deletes the old file before sending the new.
+feed_has() {
+  gh release view "$feed_tag" --repo "$repo" --json assets --jq '.assets[].name' |
+    grep -qxF "$1"
+}
+
 dry_run=false
 if [[ "${1:-}" == "--dry-run" ]]; then dry_run=true; fi
 
@@ -125,15 +133,19 @@ if $dry_run; then
 fi
 
 # Never point installs back at an older version, as finishing an earlier
-# release after a later one would. Only a feed that doesn't exist yet skips
-# the check; any other lookup failure stops the release.
+# release after a later one would. Only a feed that doesn't exist yet, or a
+# list lost to an interrupted upload, skips the check; any other lookup
+# failure stops the release.
 if gh release view "$feed_tag" --repo "$repo" > /dev/null 2> "$out/feed.err"; then
   mkdir "$out/published"
-  gh release download "$feed_tag" --repo "$repo" --pattern "releases.*.json" --dir "$out/published"
   for arch in x64 arm64; do
-    published="$out/published/releases.win-$arch.json"
-    [[ ! -f "$published" ]] ||
-      bun "$root/scripts/mcp/check-feed.mjs" velopack "$published" "$out/releases.win-$arch.json" "$version"
+    list="releases.win-$arch.json"
+    if feed_has "$list"; then
+      gh release download "$feed_tag" --repo "$repo" --pattern "$list" --dir "$out/published"
+      bun "$root/scripts/mcp/check-feed.mjs" velopack "$out/published/$list" "$out/$list" "$version"
+    else
+      echo "The feed has no $list to check against; replacing it."
+    fi
   done
 elif ! grep -q "release not found" "$out/feed.err"; then
   cat "$out/feed.err" >&2

@@ -26,6 +26,14 @@ repo="askmyparish/flockbot"
 # The release whose appcast.xml build.sh names as the feed.
 feed_tag="mac-appcast"
 
+# Whether the feed's release has an asset with this exact name. An upload
+# that stopped partway leaves the release without its feed file, because
+# `gh release upload --clobber` deletes the old file before sending the new.
+feed_has() {
+  gh release view "$feed_tag" --repo "$repo" --json assets --jq '.assets[].name' |
+    grep -qxF "$1"
+}
+
 dry_run=false
 if [[ "${1:-}" == "--dry-run" ]]; then dry_run=true; fi
 
@@ -106,7 +114,11 @@ else
   # earlier entries. Starting a fresh appcast would drop those entries, so that
   # only happens when the feed's release doesn't exist yet.
   if gh release view "$feed_tag" --repo "$repo" > /dev/null 2> "$out/feed.err"; then
-    gh release download "$feed_tag" --repo "$repo" --pattern appcast.xml --dir "$out"
+    if feed_has appcast.xml; then
+      gh release download "$feed_tag" --repo "$repo" --pattern appcast.xml --dir "$out"
+    else
+      echo "The feed has no appcast.xml, as after an interrupted upload; starting one."
+    fi
   elif grep -q "release not found" "$out/feed.err"; then
     echo "No appcast is published yet; starting one."
   else
@@ -129,12 +141,17 @@ if $dry_run; then
 fi
 
 # Never point installs back at an older version, as finishing an earlier
-# release after a later one would. Only a feed that doesn't exist yet skips
-# the check; any other lookup failure stops the release.
+# release after a later one would. Only a feed that doesn't exist yet, or
+# lost its appcast to an interrupted upload, skips the check; any other
+# lookup failure stops the release.
 if gh release view "$feed_tag" --repo "$repo" > /dev/null 2> "$out/feed.err"; then
-  mkdir "$out/published"
-  gh release download "$feed_tag" --repo "$repo" --pattern appcast.xml --dir "$out/published"
-  bun "$root/scripts/mcp/check-feed.mjs" appcast "$out/published/appcast.xml" "$out/appcast.xml" "$version"
+  if feed_has appcast.xml; then
+    mkdir "$out/published"
+    gh release download "$feed_tag" --repo "$repo" --pattern appcast.xml --dir "$out/published"
+    bun "$root/scripts/mcp/check-feed.mjs" appcast "$out/published/appcast.xml" "$out/appcast.xml" "$version"
+  else
+    echo "The feed has no appcast.xml to check against; replacing it."
+  fi
 elif ! grep -q "release not found" "$out/feed.err"; then
   cat "$out/feed.err" >&2
   exit 1
