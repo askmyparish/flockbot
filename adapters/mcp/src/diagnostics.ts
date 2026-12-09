@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { FlockbotError, type ErrorCode } from "../../../src/errors.js";
 import {
@@ -135,10 +134,6 @@ const identitySchema = z.object({
     .string()
     .max(64)
     .regex(/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/),
-  fingerprint: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .nullable(),
 });
 const authSchema = z.enum([
   "not_attempted",
@@ -186,20 +181,7 @@ const verboseSchema = diagnosticSchema
   });
 export type VerboseDiagnostic = z.infer<typeof verboseSchema>;
 
-// Bundling makes import.meta.url the complete running server, including models.
-// Source-mode tests do not claim a single-module hash identifies the whole build.
-export const diagnosticRuntime = (() => {
-  let fingerprint: string | null = null;
-  try {
-    if (import.meta.url.endsWith("/index.mjs"))
-      fingerprint = createHash("sha256")
-        .update(readFileSync(new URL(import.meta.url)))
-        .digest("hex");
-  } catch {
-    /* An unavailable identity never prevents an operation. */
-  }
-  return Object.freeze({ version: MCP_VERSION, fingerprint });
-})();
+export const diagnosticRuntime = Object.freeze({ version: MCP_VERSION });
 
 interface Trace {
   operationId: string;

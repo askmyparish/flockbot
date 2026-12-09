@@ -843,9 +843,8 @@ connector's supported operations.
 
 Every tool handler uses the same diagnostic path. Errors retain their existing
 code, message and write outcome, and add a `diagnostic` record with an operation
-ID, observation time, fixed validation reason, request events and the runtime
-identity. A runtime fingerprint hashes the running bundled server's bytes, not
-its installation path. Source-mode runs can have an unavailable identity.
+ID, observation time, fixed validation reason, request events and the
+connector's version.
 
 Request events contain only endpoint templates (such as `group/{id}/people`),
 method, elapsed time, and observed HTTP status, content category and byte count.
