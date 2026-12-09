@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using Velopack;
 
@@ -14,7 +15,17 @@ static class Updates
         .GetCustomAttributes<AssemblyMetadataAttribute>()
         .First(attribute => attribute.Key == "UpdateFeed").Value!;
 
-    static readonly UpdateManager Manager = new(Feed);
+    static readonly FeedManager Manager = new(Feed);
+
+    /// Velopack's manager, with the folder it downloads packages into.
+    sealed class FeedManager(string feed) : UpdateManager(feed)
+    {
+        public string? PackagesDir => Locator.PackagesDir;
+    }
+
+    /// The downloaded package that passed `Publisher.Signed` in this session.
+    /// Only that package is announced or installed.
+    static string? verified;
 
     /// Whether this copy was installed by Flockbot's installer. A copy run from
     /// anywhere else can't update, and assistants shouldn't point at it.
@@ -29,7 +40,10 @@ static class Updates
         ?? "unknown";
 
     /// The version waiting to install when the window closes, if any.
-    public static string? Ready => Manager.UpdatePendingRestart?.Version.ToString();
+    public static string? Ready =>
+        Manager.UpdatePendingRestart is { } update && update.FileName == verified
+            ? update.Version.ToString()
+            : null;
 
     /// Downloads a newer version, if there is one. Failures wait for the next
     /// launch: an update is never worth an error message.
@@ -40,6 +54,9 @@ static class Updates
         {
             var update = await Manager.CheckForUpdatesAsync();
             if (update != null) await Manager.DownloadUpdatesAsync(update);
+            // A package from an earlier launch is checked again too.
+            if (Manager.UpdatePendingRestart is { } pending)
+                await Task.Run(() => Check(pending));
         }
         catch (Exception error)
         {
@@ -47,11 +64,26 @@ static class Updates
         }
     }
 
+    /// Keeps a package signed by this copy's publisher and deletes any other,
+    /// so the next launch downloads it again rather than installing it.
+    static void Check(VelopackAsset pending)
+    {
+        if (Manager.PackagesDir is not { } folder) return;
+        var package = Path.Combine(folder, pending.FileName);
+        if (Publisher.Signed(package))
+        {
+            verified = pending.FileName;
+            return;
+        }
+        Debug.WriteLine($"Update {pending.Version} isn't signed by this copy's publisher.");
+        File.Delete(package);
+    }
+
     /// Hands a downloaded update to Velopack's updater, which installs it once
     /// this app has exited. The window stays closed afterwards.
     public static void InstallOnExit()
     {
-        if (Manager.UpdatePendingRestart is not { } update) return;
+        if (Manager.UpdatePendingRestart is not { } update || update.FileName != verified) return;
         try
         {
             Manager.WaitExitThenApplyUpdates(update, silent: true, restart: false);

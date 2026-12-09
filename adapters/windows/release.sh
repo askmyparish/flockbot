@@ -24,6 +24,8 @@
 #
 # --dry-run writes the packages to build/release without uploading, accepts a
 # dirty tree, and leaves them unsigned unless the signing settings are set.
+# Installed copies install only updates signed by the same publisher as
+# themselves, so testing updates through a test feed needs signed builds.
 set -euo pipefail
 
 repo="askmyparish/flockbot"
