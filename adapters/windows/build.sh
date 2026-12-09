@@ -7,6 +7,11 @@
 #   adapters/windows/build.sh [x64|arm64]
 set -euo pipefail
 
+# MSBuild reads every environment variable as a property, ignoring case, so a
+# stray UpdateFeed would quietly point even a signed release at another feed.
+# Only FLOCKBOT_UPDATE_FEED, which release.sh refuses, may change it.
+while read -r name; do unset "$name"; done < <(compgen -e | grep -ix updatefeed || true)
+
 arch="${1:-x64}"
 case "$arch" in
   x64 | arm64) ;;
