@@ -72,7 +72,9 @@ function targets(value: unknown) {
         includeContacts: false,
         isSmartGroup: false,
         isFilteredGroup: false,
-        isEveryoneGroup: row.isEveryoneGroup,
+        // Keep only Flocknote's Everyone marker, so a `false` and a missing
+        // flag compare equal before and after the copy is saved.
+        ...(row.isEveryoneGroup === true ? { isEveryoneGroup: true } : {}),
       };
     })
     .sort((a, b) => a.groupID.localeCompare(b.groupID));
@@ -273,7 +275,7 @@ export class EmailDuplication {
           !groups.some(
             (group) =>
               group.id === target.groupID &&
-              group.isEveryone === (target.isEveryoneGroup ?? false),
+              group.isEveryone === (target.isEveryoneGroup === true),
           ),
       )
     )

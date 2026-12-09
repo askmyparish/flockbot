@@ -202,6 +202,20 @@ describe("native published email duplication", () => {
     return f;
   }
 
+  it.each(["source", "persisted"] as const)(
+    "treats a false Everyone flag on the %s note like a missing one",
+    async (side) => {
+      const f = fixture();
+      for (const target of f[side].noteTargets)
+        Object.assign(target, { isEveryoneGroup: false });
+      expect(await f.run()).toMatchObject({ verified: true });
+      for (const r of f.requests.filter((r) => r.path === "composer/save2"))
+        expect(
+          new URLSearchParams(r.body).has("noteTargets[0][isEveryoneGroup]"),
+        ).toBe(false);
+    },
+  );
+
   it("copies an Everyone target with its flag and an ordinary target without one", async () => {
     const f = everyoneFixture(true, true);
     expect(await f.run()).toMatchObject({
