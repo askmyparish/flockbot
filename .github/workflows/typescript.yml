@@ -15,9 +15,11 @@ concurrency:
 
 jobs:
   native:
+    name: Desktop
     uses: ./.github/workflows/mcp-platforms.yml
 
   check:
+    name: Lint, test and build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

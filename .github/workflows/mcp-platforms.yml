@@ -15,7 +15,7 @@ permissions:
 jobs:
   native:
     # The Windows app ships the same connector, so its tests run there too.
-    name: MCP on ${{ matrix.name }}
+    name: Connector tests (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
