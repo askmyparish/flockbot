@@ -11,9 +11,6 @@ node_modules/
 
 /adapters/zapier/dist/
 
-/adapters/mcp/artifacts/
-/adapters/mcp/.cache/
-
 # Generated orb portal metadata
 /.amp/portals/
 
