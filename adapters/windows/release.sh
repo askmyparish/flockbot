@@ -140,6 +140,16 @@ if $signing && ! $resume; then
 --tsaurl http://timestamp.acs.microsoft.com --tsmode RFC3161 {{file...}}")
 fi
 
+if ! $resume; then
+  # The Velopack library in the app and the vpk that packs it must match, or
+  # the packages may not be the format installed copies read.
+  wanted="$(sed -n 's/.*Include="Velopack" Version="\([^"]*\)".*/\1/p' "$package/Flockbot.csproj")"
+  command -v vpk > /dev/null || fail "Install vpk first: dotnet tool install -g vpk --version $wanted"
+  have="$(vpk -h | sed -n 's/.*Velopack CLI \([^,]*\),.*/\1/p')"
+  [[ "$have" == "$wanted" ]] ||
+    fail "vpk is ${have:-an unknown version}, but Flockbot.csproj uses Velopack $wanted. Run: dotnet tool update -g vpk --version $wanted"
+fi
+
 rm -rf "$out"
 mkdir -p "$out"
 if $resume; then
