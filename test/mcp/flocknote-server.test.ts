@@ -567,8 +567,9 @@ describe("Flocknote MCP contract", () => {
 
   it("names the signed-in parish in instructions and in each result", async () => {
     const { client, connection } = await fixture({ parish: "first-parish" });
+    // A parish named at startup can go stale, so results take precedence.
     expect(client.getInstructions()).toMatch(
-      /^This computer is signed in to the Flocknote parish first-parish \(first-parish\.flocknote\.com\)\./,
+      /^When this session started, this computer was signed in to the Flocknote parish first-parish \(first-parish\.flocknote\.com\)\. The parish can change during the session; when a result's parish differs, the result is current\./,
     );
     // Results name the parish their operation ran against, not the parish
     // at startup or one signed in to after the operation finished.

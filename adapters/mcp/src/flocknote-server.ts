@@ -277,7 +277,7 @@ export function createFlocknoteServer(
     signInWaitMs?: number;
     signInPollMs?: number;
     failureLog?: Pick<FailureLog, "save">;
-    /** The parish signed in when the server starts, named in its instructions. */
+    /** The parish signed in when the server starts, named in its instructions as of then. */
     parish?: string;
     /** A newer Flockbot version the person can install, if one is known. */
     updateAvailable?: () => string | undefined;
@@ -316,8 +316,10 @@ export function createFlocknoteServer(
   const server = new McpServer(
     { name: "flockbot", version: MCP_VERSION },
     {
+      // Instructions can't change after the session starts, but the parish
+      // can, so this one is dated and each result's parish overrides it.
       instructions: options.parish
-        ? `This computer is signed in to the Flocknote parish ${options.parish} (${options.parish}.flocknote.com). ${INSTRUCTIONS}`
+        ? `When this session started, this computer was signed in to the Flocknote parish ${options.parish} (${options.parish}.flocknote.com). The parish can change during the session; when a result's parish differs, the result is current. ${INSTRUCTIONS}`
         : INSTRUCTIONS,
     },
   );
