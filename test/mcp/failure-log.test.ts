@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { randomUUID } from "node:crypto";
@@ -76,7 +77,6 @@ function verboseRecord() {
       return value;
     },
     undefined,
-    false,
     true,
   );
 }
@@ -176,8 +176,11 @@ describe("bounded private failure log", () => {
       }),
     ).toBe(false);
     expect(fs.readFileSync(f.current, "utf8")).toBe(text);
-    expect(fs.statSync(f.path).mode & 0o777).toBe(0o700);
-    expect(fs.statSync(f.current).mode & 0o777).toBe(0o600);
+    // Windows has no mode bits; its ACL check is covered below.
+    if (process.platform !== "win32") {
+      expect(fs.statSync(f.path).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(f.current).mode & 0o777).toBe(0o600);
+    }
   });
 
   it.each([false, true])(
@@ -284,7 +287,10 @@ describe("bounded private failure log", () => {
         if (kind === "symlink") fs.symlinkSync(target, f.current);
         if (kind === "hardlink") fs.linkSync(target, f.current);
         if (kind === "directory") fs.mkdirSync(f.current);
-        if (kind === "permissions") fs.chmodSync(f.path, 0o755);
+        // Windows ignores mode bits, so there the folder lets Everyone read.
+        if (kind === "permissions" && process.platform === "win32")
+          execFileSync("icacls", [f.path, "/grant", "*S-1-1-0:(R)"]);
+        else if (kind === "permissions") fs.chmodSync(f.path, 0o755);
       }
       expect(await f.log.save(record())).toBe(false);
       expect(await f.log.read()).toBeUndefined();

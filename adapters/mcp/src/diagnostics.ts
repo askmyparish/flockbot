@@ -1,13 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { FlockbotError, type ErrorCode } from "../../../src/errors.js";
 import {
   FAILURE_REASONS,
   TRANSPORT_REASONS,
 } from "../../../src/failure-reason.js";
-import type { BrowserConnectionError } from "./browser-runtime.js";
+import type { ConnectionError } from "./session.js";
 import { MCP_VERSION } from "./version.js";
 import {
   sanitizePayload,
@@ -43,7 +42,7 @@ const operations = [
 export type DiagnosticOperation = (typeof operations)[number];
 type DiagnosticCode =
   | ErrorCode
-  | BrowserConnectionError["code"]
+  | ConnectionError["code"]
   | "connector_unavailable";
 const codes = [
   "group_not_found",
@@ -83,7 +82,6 @@ const codes = [
   "not_configured",
   "connection_busy",
   "connection_changed",
-  "broker_unavailable",
   "connector_unavailable",
 ] as const satisfies readonly DiagnosticCode[];
 // Requiring every enum entry catches missing codes as well as invalid extras.
@@ -119,7 +117,7 @@ const endpoints = [
 ] as const;
 const boundedNumber = z.number().finite().min(0).max(Number.MAX_SAFE_INTEGER);
 const eventSchema = z.object({
-  stage: z.enum(["transport", "validation", "connection", "broker", "tool"]),
+  stage: z.enum(["transport", "validation", "connection", "tool"]),
   phase: z.enum(["operation", "authentication"]),
   elapsedMs: boundedNumber,
   code: codeSchema.optional(),
@@ -136,10 +134,6 @@ const identitySchema = z.object({
     .string()
     .max(64)
     .regex(/^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/),
-  fingerprint: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .nullable(),
 });
 const authSchema = z.enum([
   "not_attempted",
@@ -154,7 +148,6 @@ export const diagnosticSchema = z.object({
   observedAt: z.string().datetime(),
   operation: z.enum(operations),
   runtime: identitySchema,
-  browserRuntime: identitySchema.nullable(),
   authentication: authSchema,
   events: z.array(eventSchema).max(30),
   failure: eventSchema,
@@ -175,7 +168,6 @@ const verboseSchema = diagnosticSchema
     observedAt: true,
     operation: true,
     runtime: true,
-    browserRuntime: true,
     truncated: true,
     traceSaved: true,
   })
@@ -189,20 +181,7 @@ const verboseSchema = diagnosticSchema
   });
 export type VerboseDiagnostic = z.infer<typeof verboseSchema>;
 
-// Bundling makes import.meta.url the complete running server, including models.
-// Source-mode tests do not claim a single-module hash identifies the whole build.
-export const diagnosticRuntime = (() => {
-  let fingerprint: string | null = null;
-  try {
-    if (import.meta.url.endsWith("/index.mjs"))
-      fingerprint = createHash("sha256")
-        .update(readFileSync(new URL(import.meta.url)))
-        .digest("hex");
-  } catch {
-    /* An unavailable identity never prevents an operation. */
-  }
-  return Object.freeze({ version: MCP_VERSION, fingerprint });
-})();
+export const diagnosticRuntime = Object.freeze({ version: MCP_VERSION });
 
 interface Trace {
   operationId: string;
@@ -213,13 +192,10 @@ interface Trace {
   authentication: FailureDiagnostic["authentication"];
   events: DiagnosticEvent[];
   failure?: DiagnosticEvent;
-  remote?: FailureDiagnostic;
-  browser: boolean;
   truncated: boolean;
   validationResponse?: DiagnosticEvent | undefined;
   verbose: boolean;
   exchanges: VerboseDiagnostic["exchanges"];
-  remoteVerbose?: VerboseDiagnostic;
   verboseAvailable: boolean;
 }
 const traces = new AsyncLocalStorage<Trace>();
@@ -230,7 +206,6 @@ export function runDiagnostic<T>(
   operation: DiagnosticOperation,
   work: () => T,
   operationId?: string,
-  browser = false,
   verbose = false,
 ): T {
   const suppliedId = z.string().uuid().safeParse(operationId);
@@ -243,7 +218,6 @@ export function runDiagnostic<T>(
       phase: "operation",
       authentication: "not_attempted",
       events: [],
-      browser,
       truncated: false,
       verbose,
       exchanges: [],
@@ -410,13 +384,11 @@ function errorEvent(error: unknown, trace: Trace): DiagnosticEvent {
     stage:
       reason.success && TRANSPORT_REASONS.has(reason.data)
         ? "transport"
-        : raw.code === "broker_unavailable" || raw.code === "connection_busy"
-          ? "broker"
+        : raw.code === "connection_busy"
+          ? "connection"
           : error instanceof FlockbotError && reason.success
             ? "validation"
-            : trace.browser
-              ? "connection"
-              : "tool",
+            : "tool",
     phase: trace.phase,
     elapsedMs: Math.max(0, performance.now() - trace.started),
     code: code.success ? code.data : "connector_unavailable",
@@ -466,7 +438,7 @@ export function endAuthDiagnosis(
   }
 }
 
-/** Treat IPC diagnostics as untrusted and strip everything outside the schema. */
+/** Treat stored diagnostics as untrusted and strip everything outside the schema. */
 export function safeDiagnostic(value: unknown): FailureDiagnostic | undefined {
   try {
     const parsed = diagnosticSchema.safeParse(value);
@@ -481,32 +453,21 @@ export function safeDiagnostic(value: unknown): FailureDiagnostic | undefined {
   return undefined;
 }
 
-export function receiveDiagnostic(value: unknown): void {
-  const trace = traces.getStore();
-  const diagnostic = safeDiagnostic(value);
-  if (trace && diagnostic?.operationId === trace.operationId)
-    trace.remote = diagnostic;
-}
-
 export function failureDiagnostic(error: unknown): FailureDiagnostic {
   const trace = traces.getStore();
   if (!trace) throw new Error("Diagnostic context required");
   captureFailure(error);
-  const remote = trace.remote;
   const diagnostic: FailureDiagnostic = {
     version: 1,
     operationId: trace.operationId,
     observedAt: trace.observedAt,
     operation: trace.operation,
     runtime: diagnosticRuntime,
-    browserRuntime: trace.browser
-      ? diagnosticRuntime
-      : (remote?.browserRuntime ?? null),
-    authentication: remote?.authentication ?? trace.authentication,
-    events: remote?.events ?? [...trace.events],
-    failure: remote?.failure ?? trace.failure ?? errorEvent(error, trace),
+    authentication: trace.authentication,
+    events: [...trace.events],
+    failure: trace.failure ?? errorEvent(error, trace),
     final: errorEvent(error, trace),
-    truncated: remote?.truncated ?? trace.truncated,
+    truncated: trace.truncated,
     traceSaved: false,
   };
   while (
@@ -551,23 +512,6 @@ export function safeVerboseDiagnostic(
   return undefined;
 }
 
-export function receiveVerboseDiagnostic(value: unknown): void {
-  const trace = traces.getStore();
-  if (!trace?.verbose) return;
-  const record = safeVerboseDiagnostic(value);
-  if (
-    record?.operationId === trace.operationId &&
-    (record.operation === trace.operation ||
-      (trace.operation === "connect" && record.operation === "status"))
-  ) {
-    trace.remoteVerbose = record;
-    trace.exchanges.push(...record.exchanges);
-    trace.truncated ||= record.truncated;
-    trace.verboseAvailable &&= record.available;
-    boundExchanges(trace);
-  } else trace.verboseAvailable = false;
-}
-
 export function verboseDiagnostic(
   outcome: "success" | "failure",
   diagnostic?: FailureDiagnostic,
@@ -575,7 +519,6 @@ export function verboseDiagnostic(
   try {
     const trace = traces.getStore();
     if (!trace?.verbose) return;
-    const remote = trace.remoteVerbose;
     const record: VerboseDiagnostic = {
       version: 2,
       kind: "verbose",
@@ -583,13 +526,10 @@ export function verboseDiagnostic(
       observedAt: trace.observedAt,
       operation: trace.operation,
       runtime: diagnosticRuntime,
-      browserRuntime: trace.browser
-        ? diagnosticRuntime
-        : (remote?.browserRuntime ?? diagnostic?.browserRuntime ?? null),
       outcome,
-      available: trace.verboseAvailable && (remote?.available ?? true),
+      available: trace.verboseAvailable,
       exchanges: [...trace.exchanges],
-      truncated: trace.truncated || (remote?.truncated ?? false),
+      truncated: trace.truncated,
       traceSaved: false,
       // Exchange events already carry the request history; retain only the two
       // failure/disposition events here to keep the 32-event operation bound.

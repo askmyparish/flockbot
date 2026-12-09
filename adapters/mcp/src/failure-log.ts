@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   closeSync,
   constants,
@@ -15,7 +16,7 @@ import { join, parse, resolve, sep } from "node:path";
 import { safeLogRecord } from "./diagnostics.js";
 import { ProcessLock } from "./process-lock.js";
 import { connectionProfileDirectory } from "./profile.js";
-import { runCommand } from "./dpapi.js";
+import { windowsPowerShell } from "./windows-powershell.js";
 
 const FILE_BYTES = 1024 * 1024;
 const RECORD_BYTES = 16 * 1024;
@@ -45,6 +46,14 @@ function regular(entry: Stats): void {
     throw new Error("Diagnostic storage unavailable");
 }
 
+/**
+ * Folders whose ACL this process has checked, by file identity, so a folder
+ * replaced since then is checked again. Once a folder passes, only the user,
+ * SYSTEM and Administrators can change its ACL or add to it, and files made
+ * in it inherit it, so each save needn't start PowerShell again.
+ */
+const privateFolders = new Set<string>();
+
 async function prepare(directory: string): Promise<void> {
   const root = parse(directory).root;
   let current = root;
@@ -64,7 +73,8 @@ async function prepare(directory: string): Promise<void> {
     if (!entry.isDirectory() || entry.isSymbolicLink())
       throw new Error("Diagnostic storage unavailable");
   }
-  privateEntry(lstatSync(directory));
+  const folder = lstatSync(directory);
+  privateEntry(folder);
   for (const name of [
     ...names,
     "writer.sqlite-journal",
@@ -74,42 +84,75 @@ async function prepare(directory: string): Promise<void> {
     const entry = info(join(directory, name));
     if (entry) regular(entry);
   }
-  if (process.platform === "win32") {
-    // Node mode bits do not establish Windows privacy. Protect a new directory,
-    // and refuse existing ACLs granting anyone other than this OS user access.
-    // The path goes only over private stdin; never through a shell interpolation.
-    const script = [
-      "$ErrorActionPreference='Stop'",
-      "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
-      "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
-      ...(created
-        ? [
-            "$acl=New-Object Security.AccessControl.DirectorySecurity",
-            "$acl.SetOwner($sid)",
-            "$acl.SetAccessRuleProtection($true,$false)",
-            "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')",
-            "$acl.AddAccessRule($rule)",
-            "Set-Acl -LiteralPath $p -AclObject $acl",
-          ]
-        : []),
-      "$paths=@($p)+@(Get-ChildItem -LiteralPath $p -Force | ForEach-Object {$_.FullName})",
-      "foreach($path in $paths){",
-      "$item=Get-Item -LiteralPath $path -Force",
-      "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){exit 1}",
-      "$acl=Get-Acl -LiteralPath $path",
-      "if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 1}",
-      "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
-      "if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value){exit 1}",
-      "}",
-      "}",
-    ].join("; ");
-    const result = await runCommand(
-      `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+  // Mode bits don't make anything private on Windows, and verbose records can
+  // hold member names and emails, so check the folder's ACL there instead.
+  if (process.platform !== "win32") return;
+  const identity = `${folder.dev}:${folder.ino}`;
+  if (privateFolders.has(identity)) return;
+  if (!(await privateOnWindows(directory, created)))
+    throw new Error("Diagnostic storage unavailable");
+  privateFolders.add(identity);
+}
+
+/**
+ * Gives a folder this connector just created an ACL for only the current OS
+ * user, then checks that the folder and everything in it is owned by and
+ * allows no one but that user, SYSTEM and Administrators, and that none of it
+ * is a link. SYSTEM and Administrators can reach every user's files anyway,
+ * Windows makes Administrators the owner of files an administrator creates,
+ * and AppData folders grant both by default. The path reaches PowerShell only
+ * over stdin, never through its command line.
+ */
+function privateOnWindows(
+  directory: string,
+  created: boolean,
+): Promise<boolean> {
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
+    "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
+    "$trusted=@($sid.Value,'S-1-5-18','S-1-5-32-544')",
+    ...(created
+      ? [
+          "$acl=New-Object Security.AccessControl.DirectorySecurity",
+          "$acl.SetOwner($sid)",
+          "$acl.SetAccessRuleProtection($true,$false)",
+          "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')",
+          "$acl.AddAccessRule($rule)",
+          "Set-Acl -LiteralPath $p -AclObject $acl",
+        ]
+      : []),
+    "$paths=@($p)+@(Get-ChildItem -LiteralPath $p -Force | ForEach-Object {$_.FullName})",
+    "foreach($path in $paths){",
+    "$item=Get-Item -LiteralPath $path -Force",
+    "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ($path+' is a link')}",
+    "$acl=Get-Acl -LiteralPath $path",
+    "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
+    "if($trusted -notcontains $owner){throw ($path+' is owned by '+$owner)}",
+    "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
+    "if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value){throw ($path+' allows '+$rule.IdentityReference.Value)}",
+    "}",
+    "}",
+  ].join("; ");
+  const powerShell = windowsPowerShell(process.env);
+  return new Promise((resolve) => {
+    const child = spawn(
+      powerShell.command,
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-      Buffer.from(directory).toString("base64"),
+      {
+        env: powerShell.env,
+        // PowerShell's errors, such as which entry failed and why, go to the
+        // connector's own stderr, which assistants keep as its log.
+        stdio: ["pipe", "ignore", "inherit"],
+        windowsHide: true,
+        timeout: 15_000,
+      },
     );
-    if (result.status !== 0) throw new Error("Diagnostic storage unavailable");
-  }
+    child.stdin.on("error", () => undefined);
+    child.on("error", () => resolve(false));
+    child.on("close", (status) => resolve(status === 0));
+    child.stdin.end(Buffer.from(directory).toString("base64"));
+  });
 }
 
 /** Open without following links, then validate the actual descriptor before I/O. */
@@ -187,12 +230,24 @@ function write(fd: number, text: string, append = false): void {
 export class FailureLog {
   readonly #directory: string;
   readonly #now: () => number;
+  readonly #lockWaitMs: number;
 
-  constructor(options: { directory?: string; now?: () => number } = {}) {
+  constructor(
+    options: {
+      directory?: string;
+      now?: () => number;
+      /**
+       * How long to wait for another process's write before giving up.
+       * A diagnostic is never worth holding up a tool call, so it's short.
+       */
+      lockWaitMs?: number;
+    } = {},
+  ) {
     this.#directory = resolve(
       options.directory ?? join(connectionProfileDirectory(), "diagnostics-v2"),
     );
     this.#now = options.now ?? Date.now;
+    this.#lockWaitMs = options.lockWaitMs ?? 1000;
   }
 
   async save(value: unknown, signal?: AbortSignal): Promise<boolean> {
@@ -235,7 +290,10 @@ export class FailureLog {
     }
     return new ProcessLock(lockPath).runExclusive(
       "diagnostics",
-      AbortSignal.any([AbortSignal.timeout(1000), ...(signal ? [signal] : [])]),
+      AbortSignal.any([
+        AbortSignal.timeout(this.#lockWaitMs),
+        ...(signal ? [signal] : []),
+      ]),
       async () => {
         signal?.throwIfAborted();
         const current = file(join(this.#directory, names[0]));

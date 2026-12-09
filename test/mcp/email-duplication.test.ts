@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BrowserConnection } from "../../adapters/mcp/src/browser-connection.js";
+import { ParishConnection } from "../../adapters/mcp/src/connection.js";
 import { SerialCoordinator } from "../../adapters/mcp/src/serial-coordinator.js";
 import { FlockbotError } from "../../src/errors.js";
 import { duplicationFixture } from "../fixtures/email-duplication.js";
@@ -42,7 +42,7 @@ function fixture(
     }),
     { mode: 0o600 },
   );
-  const connection = new BrowserConnection({
+  const connection = new ParishConnection({
     profile,
     coordinator: new SerialCoordinator(),
     factory: async () => ({
@@ -185,6 +185,67 @@ describe("native published email duplication", () => {
       }
     },
   );
+
+  // Flocknote flags only the Everyone group's target; ordinary targets omit it.
+  function everyoneFixture(flagged: boolean, everyone: boolean) {
+    const f = fixture((path, _body, response) =>
+      path === "dashboard" && everyone
+        ? String(response).replace(
+            'data-shortname="choir"',
+            'data-shortname="everyone"',
+          )
+        : response,
+    );
+    if (flagged)
+      for (const note of [f.source, f.persisted])
+        Object.assign(note.noteTargets[0]!, { isEveryoneGroup: true });
+    return f;
+  }
+
+  it.each(["source", "persisted"] as const)(
+    "treats a false Everyone flag on the %s note like a missing one",
+    async (side) => {
+      const f = fixture();
+      for (const target of f[side].noteTargets)
+        Object.assign(target, { isEveryoneGroup: false });
+      expect(await f.run()).toMatchObject({ verified: true });
+      for (const r of f.requests.filter((r) => r.path === "composer/save2"))
+        expect(
+          new URLSearchParams(r.body).has("noteTargets[0][isEveryoneGroup]"),
+        ).toBe(false);
+    },
+  );
+
+  it("copies an Everyone target with its flag and an ordinary target without one", async () => {
+    const f = everyoneFixture(true, true);
+    expect(await f.run()).toMatchObject({
+      groupIds: ["101", "102"],
+      verified: true,
+    });
+    const saves = f.requests
+      .filter((r) => r.path === "composer/save2")
+      .map((r) => new URLSearchParams(r.body));
+    expect(saves).toHaveLength(2);
+    for (const p of saves)
+      expect([
+        p.get("noteTargets[0][isEveryoneGroup]"),
+        p.get("noteTargets[1][isEveryoneGroup]"),
+      ]).toEqual(["true", null]);
+  });
+
+  it.each([
+    ["a flagged target for an ordinary group", true, false],
+    ["an unflagged target for the Everyone group", false, true],
+  ])("rejects %s before any write", async (_name, flagged, everyone) => {
+    const f = everyoneFixture(flagged, everyone);
+    await expect(f.run()).rejects.toMatchObject({
+      outcome: "not_submitted",
+      reason: "duplicate_targets_unsupported",
+    });
+    expect(f.requests.some((r) => /duplicateNote|save/.test(r.path))).toBe(
+      false,
+    );
+  });
 
   it.each([
     [

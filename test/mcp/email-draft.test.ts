@@ -11,7 +11,7 @@ import {
   Network,
   type EmailDraftInput,
 } from "../../src/index.js";
-import { BrowserConnection } from "../../adapters/mcp/src/browser-connection.js";
+import { ParishConnection } from "../../adapters/mcp/src/connection.js";
 import type { DraftImage } from "../../adapters/mcp/src/draft-images.js";
 import { SerialCoordinator } from "../../adapters/mcp/src/serial-coordinator.js";
 import {
@@ -25,6 +25,7 @@ import {
   draftReadback,
   draftHtml,
   draftInitialization,
+  draftTarget,
   htmlDraftInput,
   htmlDraftStored,
   blockDraftInput,
@@ -76,7 +77,7 @@ function fixture(
     }),
     { mode: 0o600 },
   );
-  const connection = new BrowserConnection({
+  const connection = new ParishConnection({
     profile,
     coordinator: new SerialCoordinator(),
     factory: async () => ({
@@ -863,6 +864,40 @@ describe("create-only email drafts", () => {
       expect(f.requests.map((r) => r.path)).toEqual(
         sequence.slice(0, stop + 1),
       );
+    },
+  );
+
+  it.each([
+    ["an ordinary group", undefined, null],
+    ["the Everyone group", true, "true"],
+  ])(
+    "saves the Everyone flag exactly as Flocknote sends it for %s",
+    async (_name, isEveryoneGroup, saved) => {
+      const f = fixture((path, _body, response) => {
+        if (
+          isEveryoneGroup === undefined ||
+          !["composer/createNote", "composer/editNote"].includes(path)
+        )
+          return response;
+        const note = response as ReturnType<typeof draftInitialization>;
+        return {
+          ...note,
+          noteInfo: {
+            ...note.noteInfo,
+            noteTargets: [{ ...draftTarget(), isEveryoneGroup }],
+          },
+        };
+      });
+      expect(await f.connection.createEmailDraft(draftInput)).toMatchObject({
+        groupId: "101",
+        verified: true,
+      });
+      const saves = f.requests
+        .filter((r) => r.path === "composer/save2")
+        .map((r) =>
+          new URLSearchParams(r.body).get("noteTargets[0][isEveryoneGroup]"),
+        );
+      expect(saves).toEqual([saved, saved, saved]);
     },
   );
 
