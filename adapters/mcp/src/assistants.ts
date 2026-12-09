@@ -1336,7 +1336,17 @@ function codexSection(
     if (line.startsWith("[") && !codexSubtable.test(line)) break;
     end += 1;
   }
-  return { start, end };
+  if (end === lines.length) return { start, end };
+  // Comments right above the next table describe that table, so they stay
+  // with it. Blank lines between Flockbot's last key and them still go.
+  let last = end;
+  while (
+    last > start + 1 &&
+    /^(#.*)?$/.test((lines[last - 1] as string).trim())
+  )
+    last -= 1;
+  while (last < end && (lines[last] as string).trim() === "") last += 1;
+  return { start, end: last };
 }
 
 /**

@@ -463,6 +463,29 @@ describe("finding Claude Desktop among running processes", () => {
 });
 
 describe("Codex settings", () => {
+  it("keeps comments that sit above the next table", () => {
+    const github = `# My GitHub server, keep token in keychain
+# do not remove
+[mcp_servers.github]
+command = "gh-mcp"
+`;
+    write(
+      codex(),
+      `model = "o3"\n\n[mcp_servers.flockbot]\ncommand = "${moved}"\n\n${github}`,
+    );
+
+    disconnect(setup, "codex");
+    expect(read(codex())).toBe(`model = "o3"\n\n${github}`);
+
+    write(
+      codex(),
+      `model = "o3"\n\n[mcp_servers.flockbot]\ncommand = "${moved}"\n\n${github}`,
+    );
+    connect(setup, "codex");
+    expect(read(codex())).toContain(github);
+    expect(registeredCommand(setup, "codex")).toBe(command);
+  });
+
   it("connects after existing settings, owner-only", () => {
     write(
       codex(),
