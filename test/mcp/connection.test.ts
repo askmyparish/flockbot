@@ -541,6 +541,18 @@ describe("browser-owned local connection", () => {
     });
   });
 
+  it("clears a stray stored credential when no connection is saved", async () => {
+    const f = fixture();
+    const cleared: string[] = [];
+    await f.connection.forget(
+      async () => {
+        cleared.push("stray");
+      },
+      { unlessReady: true },
+    );
+    expect(cleared).toEqual(["stray"]);
+  });
+
   it("closes and deletes the profile atomically before a later queued write can reopen it", async () => {
     const f = fixture();
     await ready(f.connection);

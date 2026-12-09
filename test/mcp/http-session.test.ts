@@ -352,6 +352,43 @@ describe("plain-HTTP local connection", () => {
     expect(f.calls).toEqual([]);
   });
 
+  it("never sends another parish's saved session, and signs in over it", async () => {
+    let text: string | null = `${JSON.stringify({
+      version: 1,
+      revision: 3,
+      state: {
+        version: 1,
+        origin: "https://other-parish.flocknote.com",
+        cookies: ["Flocknote=other-session; Path=/; Secure; HttpOnly"],
+      },
+    })}\n`;
+    const f = fixture(() => ({
+      get: async () => text,
+      set: async (value) => {
+        text = value;
+      },
+    }));
+    const fresh = await f.factory({
+      profile: f.profile,
+      origin,
+      interactive: false,
+    });
+    await expect(fresh.request("user/userData")).rejects.toMatchObject({
+      code: "authentication_required",
+    });
+    expect(f.calls).toEqual([]);
+
+    const session = await f.signedIn();
+    expect(text).toContain(origin);
+    expect(text).not.toContain("other-session");
+    expect(await session.request("user/userData")).toMatchObject({
+      userID: 201,
+    });
+    expect(f.calls.map((call) => call.cookie)).toEqual([
+      "Flocknote=fictional-session",
+    ]);
+  });
+
   it("classifies possible expiry separately from other rejections", async () => {
     const f = fixture();
     const session = await f.signedIn();

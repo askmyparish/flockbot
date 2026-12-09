@@ -1115,7 +1115,7 @@ export class ParishConnection {
    * Explicit operator operation, intentionally outside ordinary MCP tools.
    * `clearCredential` removes saved credentials the factory's storage holds,
    * inside the same exclusive section, before anything else is dropped.
-   * `unlessReady` keeps a signed-in connection, or no connection, as it is.
+   * `unlessReady` keeps a signed-in connection as it is.
    */
   async forget(
     clearCredential?: () => Promise<void>,
@@ -1126,7 +1126,9 @@ export class ParishConnection {
     await this.#exclusive(AbortSignal.timeout(25_000), async () => {
       if (options.unlessReady) {
         const saved = this.#read();
-        if (!saved || saved.state === "ready") return;
+        // With no connection left, a stored credential is a stray one, such
+        // as another parish's after the profile folder went away: drop it.
+        if (saved?.state === "ready") return;
       }
       await clearCredential?.();
       await this.#dropSession();

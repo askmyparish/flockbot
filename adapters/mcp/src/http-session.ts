@@ -92,9 +92,12 @@ export function sessionFile(directory: string): SessionBlob {
  */
 class SavedSession implements SessionStore {
   readonly #blob: SessionBlob;
+  readonly #origin: string;
 
-  constructor(blob: SessionBlob) {
+  /** Reads only `origin`'s session; another parish's cookies count as none. */
+  constructor(blob: SessionBlob, origin: string) {
     this.#blob = blob;
+    this.#origin = origin;
   }
 
   async read(): Promise<Saved> {
@@ -114,9 +117,13 @@ class SavedSession implements SessionStore {
         typeof value.state !== "object"
       )
         throw new Error();
+      const state = value.state as SessionState | null;
+      // The one credential slot outlives the connection's metadata, so it can
+      // still hold another parish's session. Never send it to this one; a
+      // sign-in here replaces it at the same revision.
       return {
         revision: value.revision,
-        state: value.state as SessionState | null,
+        state: state?.origin === this.#origin ? state : null,
       };
     } catch {
       throw new ConnectionError("profile_unavailable");
@@ -225,6 +232,7 @@ export function httpSessionFactory(
       throw new FlockbotError("invalid_configuration");
     const file = new SavedSession(
       (dependencies.storage ?? sessionFile)(options.profile),
+      options.origin,
     );
     const coordinator = new SerialCoordinator();
     const transport: Transport = async (request) => {
