@@ -12,7 +12,8 @@ final class HelperTests: XCTestCase {
        "codex":{"connected":false,"commandLine":false},
        "amp":{"connected":true,"commandLine":true},
        "cursor":{"connected":false,"commandLine":false},
-       "zed":{"connected":false,"commandLine":false}}
+       "zed":{"connected":false,"commandLine":false},
+       "vscode":{"connected":false,"commandLine":false}}
       """
     let states = try Helper.decodeAssistants(Data(complete.utf8))
     XCTAssertEqual(states[.claudeDesktop]?.connected, true)

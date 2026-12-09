@@ -377,6 +377,7 @@ describe("Claude Desktop settings", () => {
       { assistant: "codex" },
       { assistant: "cursor" },
       { assistant: "zed" },
+      { assistant: "vscode" },
       { assistant: "amp" },
       { assistant: "claude-code" },
     ]);
@@ -1054,6 +1055,94 @@ describe("Cursor and Zed settings", () => {
   });
 });
 
+describe("VS Code settings", () => {
+  const copilot = () => join(home, ".copilot/mcp-config.json");
+  const entry = `"flockbot": {
+      "type": "stdio",
+      "command": "${command}",
+      "args": [],
+      "tools": [
+        "*"
+      ]
+    }`;
+
+  it("connects in Copilot's own file under mcpServers, owner-only", () => {
+    write(copilot(), "");
+    expect(connected("vscode")).toBe(false);
+
+    connect(setup, "vscode");
+
+    expect(read(copilot())).toBe(`{
+  "mcpServers": {
+    ${entry}
+  }
+}
+`);
+    expect(permissions(copilot())).toBe(0o600);
+    expect(connected("vscode")).toBe(true);
+  });
+
+  it("leaves VS Code's deprecated profile mcp.json alone", () => {
+    const profile = join(
+      home,
+      "Library/Application Support/Code/User/mcp.json",
+    );
+    const before =
+      '{ "servers": { "other": { "type": "stdio", "command": "x" } } }';
+    write(profile, before);
+
+    connect(setup, "vscode");
+
+    expect(read(profile)).toBe(before);
+    expect(JSON.parse(read(copilot())).mcpServers.flockbot.command).toBe(
+      command,
+    );
+  });
+
+  it("keeps other servers and removes only Flockbot's entry", () => {
+    const before = `{
+  "mcpServers": {
+    "other": { "type": "http", "url": "https://example.test/mcp" }
+  }
+}
+`;
+    write(copilot(), before);
+
+    connect(setup, "vscode");
+    expect(() => JSON.parse(read(copilot()))).not.toThrow();
+    expect(registeredCommand(setup, "vscode")).toBe(command);
+
+    disconnect(setup, "vscode");
+    expect(read(copilot())).toBe(before);
+  });
+
+  it("follows COPILOT_HOME instead of ~/.copilot", () => {
+    const elsewhere = join(home, "copilot elsewhere");
+    const custom: Setup = {
+      ...setup,
+      environment: { ...setup.environment, COPILOT_HOME: elsewhere },
+    };
+
+    connect(custom, "vscode");
+
+    expect(
+      JSON.parse(read(join(elsewhere, "mcp-config.json"))).mcpServers.flockbot,
+    ).toEqual({ type: "stdio", command, args: [], tools: ["*"] });
+    expect(existsSync(copilot())).toBe(false);
+  });
+
+  it("repoints a moved app's entry", () => {
+    write(
+      copilot(),
+      `{ "mcpServers": { "flockbot": { "type": "stdio", "command": "${moved}", "args": [] } } }`,
+    );
+    expect(repointMoved(setup)).toEqual([
+      { assistant: "vscode", changedAt: expect.any(Number) },
+    ]);
+    expect(registeredCommand(setup, "vscode")).toBe(command);
+  });
+});
+
 describe("a moved app", () => {
   it("takes over only Flockbot connectors, once", () => {
     writeJSON(claudeDesktop(), {
@@ -1141,6 +1230,7 @@ describe("the connector's assistant commands", () => {
       amp: { connected: false, commandLine: expect.any(Boolean) },
       cursor: { connected: false, commandLine: false },
       zed: { connected: false, commandLine: false },
+      vscode: { connected: false, commandLine: false },
     });
     expect(reply(["repoint"]).json).toEqual({ results: [] });
     expect(reply(["disconnect", "codex"]).json).toEqual({ changed: true });
@@ -1281,6 +1371,17 @@ describe("on Windows", () => {
     });
     expect(registeredCommand(windows(), "cursor")).toBe(exe);
     expect(assistantStates(windows()).zed.connected).toBe(true);
+  });
+
+  it("keeps VS Code's Copilot settings in the profile's .copilot folder", () => {
+    connect(windows(), "vscode");
+
+    expect(readJSON(join(home, ".copilot/mcp-config.json"))).toEqual({
+      mcpServers: {
+        flockbot: { type: "stdio", command: exe, args: [], tools: ["*"] },
+      },
+    });
+    expect(assistantStates(windows()).vscode.connected).toBe(true);
   });
 
   it("points to the system tray when Claude is open", () => {

@@ -9,7 +9,7 @@ namespace Flockbot;
 
 /// The assistants this app can connect. The connector edits their settings
 /// (see `Connector`); this type only knows how each one looks and runs.
-enum Assistant { ClaudeDesktop, ClaudeCode, Codex, Amp, Cursor, Zed }
+enum Assistant { ClaudeDesktop, ClaudeCode, Codex, Amp, Cursor, Zed, VSCode }
 
 static class AssistantInfo
 {
@@ -23,7 +23,8 @@ static class AssistantInfo
         Assistant.Codex => "codex",
         Assistant.Amp => "amp",
         Assistant.Cursor => "cursor",
-        _ => "zed",
+        Assistant.Zed => "zed",
+        _ => "vscode",
     };
 
     public static Assistant? FromId(string id) => All.Cast<Assistant?>().FirstOrDefault(a => a!.Value.Id() == id);
@@ -35,7 +36,8 @@ static class AssistantInfo
         Assistant.Codex => "ChatGPT & Codex",
         Assistant.Amp => "Amp",
         Assistant.Cursor => "Cursor",
-        _ => "Zed",
+        Assistant.Zed => "Zed",
+        _ => "VS Code",
     };
 
     /// Whether most people use this assistant. The window lists these, and
@@ -50,7 +52,7 @@ static class AssistantInfo
         Assistant.Codex => ["OpenAI.Codex_", "OpenAI.ChatGPT"],
         Assistant.Amp => ["com.ampcode.amp.windows_"],
         // Installed outside the Store, so they have no package to find.
-        Assistant.Cursor or Assistant.Zed => [],
+        Assistant.Cursor or Assistant.Zed or Assistant.VSCode => [],
         _ => ["Claude_"],
     };
 
@@ -67,17 +69,20 @@ static class AssistantInfo
         Assistant.ClaudeDesktop => PackageFolder(assistant) != null
             || Directory.Exists(Path.Combine(LocalAppData, "AnthropicClaude")),
         Assistant.ClaudeCode or Assistant.Amp => commandLine,
-        // Cursor and Zed are told apart by the settings folder each one makes
-        // when it first runs, which is also where the connector writes.
+        // Cursor, Zed and VS Code are told apart by the settings folder each one
+        // makes when it first runs. For Cursor and Zed it's also where the
+        // connector writes; VS Code's entry goes in Copilot's own file.
         Assistant.Cursor => Directory.Exists(Folder(Environment.SpecialFolder.UserProfile, ".cursor")),
         Assistant.Zed => Directory.Exists(Folder(Environment.SpecialFolder.ApplicationData, "Zed")),
+        Assistant.VSCode => Directory.Exists(Folder(Environment.SpecialFolder.ApplicationData, "Code")),
         _ => PackageFolder(assistant) != null || commandLine,
     };
 
     /// A running app that started before `time`, and so still uses the
     /// settings from then. Claude Desktop isn't listed: the connector changes
     /// its settings only while it's closed. Claude Code reads them as each
-    /// session starts, Amp as each thread does, and Zed as its file changes.
+    /// session starts, Amp as each thread does, and Zed and VS Code as their
+    /// files change.
     public static string? AppStartedBefore(this Assistant assistant, DateTime time)
     {
         if (assistant == Assistant.Cursor) return CursorStartedBefore(time) ? "Cursor" : null;

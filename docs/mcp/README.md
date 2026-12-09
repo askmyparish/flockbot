@@ -4,7 +4,7 @@ Flockbot exposes defined Flocknote operations to a local assistant as a stdio
 MCP server. The connector ships inside the Flockbot apps for Mac
 (`adapters/macos`) and Windows (`adapters/windows`), compiled with Bun from
 `adapters/mcp/src/keychain-main.ts`. The apps add it to Claude Desktop, Claude
-Code, Codex, Amp, Cursor and Zed.
+Code, Codex, Amp, Cursor, Zed and VS Code.
 
 Amp gets its entry through its own `amp mcp add` command, in its user settings
 (`~/.config/amp/settings.json`), so the app offers Amp once the `amp`
@@ -12,12 +12,17 @@ command-line tool is installed. Those settings apply to threads that run on
 the same computer, in the Amp CLI or on a runner there. Threads in Amp orbs run
 on other machines and do not see the connector.
 
-Cursor and Zed have no command for this, so the connector edits their settings
-files: `mcpServers` in `~/.cursor/mcp.json`, and `context_servers` in Zed's
-`settings.json` (`~/.config/zed/` on a Mac, `%APPDATA%\Zed\` on Windows). It
-changes only the text of its own `flockbot` entry, so comments and layout stay
+Cursor, Zed and VS Code have no command for this, so the connector edits their
+settings files: `mcpServers` in `~/.cursor/mcp.json`, `context_servers` in Zed's
+`settings.json` (`~/.config/zed/` on a Mac, `%APPDATA%\Zed\` on Windows), and
+`mcpServers` in Copilot's own `mcp-config.json` (`$COPILOT_HOME`, or
+`~/.copilot/`) for VS Code. VS Code's Copilot sessions read that file directly;
+its profile `mcp.json` belongs to the Local harness that VS Code is retiring in
+February 2027, so Flockbot leaves it alone. The Copilot CLI reads the same file.
+It changes only the text of its own `flockbot` entry, so comments and layout stay
 as written, and it leaves a file unchanged when it can't check the result.
-Cursor reads its file as it starts; Zed applies a change to its file right away.
+Cursor reads its file as it starts; Zed applies a change right away, and VS
+Code's Copilot picks it up in its next session.
 
 Staff sign in in the app. The password goes only to Flocknote and is not saved.
 Every later request uses plain HTTP with the resulting session cookies, which

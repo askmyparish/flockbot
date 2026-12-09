@@ -35,6 +35,7 @@ export const assistants = [
   "amp",
   "cursor",
   "zed",
+  "vscode",
 ] as const;
 export type Assistant = (typeof assistants)[number];
 
@@ -220,6 +221,10 @@ export function assistantStates(
       connected: samePath(setup, registeredCommand(setup, "zed")),
       commandLine: false,
     },
+    vscode: {
+      connected: samePath(setup, registeredCommand(setup, "vscode")),
+      commandLine: false,
+    },
   };
 }
 
@@ -240,6 +245,7 @@ export function registeredCommand(
       return ampEntry(setup)?.command;
     case "cursor":
     case "zed":
+    case "vscode":
       return fileCommand(setup, assistant);
   }
 }
@@ -296,6 +302,7 @@ export function connect(setup: Setup, assistant: Assistant): void {
     }
     case "cursor":
     case "zed":
+    case "vscode":
       connectFile(setup, assistant);
       return;
   }
@@ -363,6 +370,7 @@ export function disconnect(setup: Setup, assistant: Assistant): void {
       return;
     case "cursor":
     case "zed":
+    case "vscode":
       disconnectFile(setup, assistant);
       return;
   }
@@ -495,6 +503,7 @@ export function repoint(setup: Setup, assistant: Assistant): void {
       return;
     case "cursor":
     case "zed":
+    case "vscode":
       repointFile(setup, assistant);
       return;
   }
@@ -809,13 +818,13 @@ function lenientJSON(text: string): Json | undefined {
   }
 }
 
-// MARK: Cursor and Zed
+// MARK: Cursor, Zed and VS Code
 
-// Neither has a command that adds a server, so Flockbot edits their settings
+// None has a command that adds a server, so Flockbot edits their settings
 // files. Every edit changes only the text of the `flockbot` entry, so the
 // rest of the file, comments included, stays as the person wrote it.
 
-type FileAssistant = "cursor" | "zed";
+type FileAssistant = "cursor" | "zed" | "vscode";
 
 /** A settings file Flockbot edits itself, and where its entry goes in it. */
 interface SettingsFile {
@@ -834,6 +843,24 @@ function settingsFile(setup: Setup, assistant: FileAssistant): SettingsFile {
       key: "mcpServers",
       comments: false,
       entry: (command) => ({ type: "stdio", command, args: [] }),
+    };
+  if (assistant === "vscode")
+    return {
+      // Copilot's own file, which VS Code's Copilot sessions and the Copilot
+      // CLI both read. VS Code's profile mcp.json belongs to its deprecated
+      // Local harness, which Copilot sessions don't read directly.
+      path: join(
+        setup.environment.COPILOT_HOME || join(setup.home, ".copilot"),
+        "mcp-config.json",
+      ),
+      key: "mcpServers",
+      comments: false,
+      entry: (command) => ({
+        type: "stdio",
+        command,
+        args: [],
+        tools: ["*"],
+      }),
     };
   return {
     // On a Mac, Zed uses ~/.config/zed whatever XDG_CONFIG_HOME says.
@@ -1599,6 +1626,7 @@ export function disconnectForUninstall(
     "codex",
     "cursor",
     "zed",
+    "vscode",
     "amp",
     "claude-code",
   ];

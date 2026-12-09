@@ -9,6 +9,7 @@ enum Assistant: String, CaseIterable, Identifiable {
   case amp
   case cursor
   case zed
+  case vscode
 
   var id: String { rawValue }
 
@@ -20,6 +21,7 @@ enum Assistant: String, CaseIterable, Identifiable {
     case .amp: "Amp"
     case .cursor: "Cursor"
     case .zed: "Zed"
+    case .vscode: "VS Code"
     }
   }
 
@@ -28,7 +30,7 @@ enum Assistant: String, CaseIterable, Identifiable {
   var isCommon: Bool {
     switch self {
     case .claudeDesktop, .claudeCode, .codex: true
-    case .amp, .cursor, .zed: false
+    case .amp, .cursor, .zed, .vscode: false
     }
   }
 
@@ -40,6 +42,7 @@ enum Assistant: String, CaseIterable, Identifiable {
     case .amp: ["com.ampcode.amp.macos"]
     case .cursor: ["com.todesktop.230313mzl4w4u92"]
     case .zed: ["dev.zed.Zed", "dev.zed.Zed-Preview"]
+    case .vscode: ["com.microsoft.VSCode"]
     }
   }
 
@@ -54,7 +57,7 @@ enum Assistant: String, CaseIterable, Identifiable {
   /// theirs, so they count only with one.
   func isInstalled(commandLine: Bool) -> Bool {
     switch self {
-    case .claudeDesktop, .cursor, .zed: appURL != nil
+    case .claudeDesktop, .cursor, .zed, .vscode: appURL != nil
     case .claudeCode, .amp: commandLine
     case .codex: appURL != nil || commandLine
     }
@@ -63,9 +66,12 @@ enum Assistant: String, CaseIterable, Identifiable {
   /// A running app that launched before `date`, and so still uses the
   /// configuration from then. Most desktop apps read it only at launch. Claude
   /// Code reads it as each session starts and Amp as each thread does, and Zed
-  /// applies its settings file as it changes, so they never need a restart.
+  /// and VS Code apply their settings files as they change, so they never need
+  /// a restart.
   func appLaunched(before date: Date) -> NSRunningApplication? {
-    guard self != .claudeCode, self != .amp, self != .zed else { return nil }
+    guard self != .claudeCode, self != .amp, self != .zed, self != .vscode else {
+      return nil
+    }
     return bundleIdentifiers.lazy
       .flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
       .first { ($0.launchDate ?? .distantPast) < date }

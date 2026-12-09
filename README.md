@@ -12,7 +12,8 @@ group discovery, subscriber counts, member additions, and HTTP requests. A priva
 Zapier candidate is available for offline development. A
 [local MCP connector](./docs/mcp/README.md) ships inside the Flockbot apps for
 Mac (`adapters/macos`) and Windows (`adapters/windows`), which sign staff in on
-their own computer and connect it to Claude, ChatGPT, Amp, Cursor and Zed.
+their own computer and connect it to Claude, ChatGPT, Amp, Cursor, Zed and
+VS Code.
 
 ## TypeScript development
 
