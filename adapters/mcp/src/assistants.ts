@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
+import { windowsPowerShell } from "./windows-powershell.js";
 
 // Adds one `flockbot` server entry to each assistant's own configuration,
 // leaving every other setting in those files alone. The setup apps call these
@@ -1692,16 +1693,11 @@ export function claudeDesktopRunning(
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv,
 ): boolean | undefined {
+  const powerShell = windowsPowerShell(environment);
   const list =
     platform === "win32"
       ? spawnSync(
-          join(
-            environment.SystemRoot || "C:\\Windows",
-            "System32",
-            "WindowsPowerShell",
-            "v1.0",
-            "powershell.exe",
-          ),
+          powerShell.command,
           [
             "-NoProfile",
             "-NonInteractive",
@@ -1712,7 +1708,12 @@ export function claudeDesktopRunning(
             // Claude being closed.
             `Get-Process | Where-Object ProcessName -eq 'claude' | ForEach-Object { if ($_.Path) { $_.Path } else { '${unreadablePath}' } }`,
           ],
-          { encoding: "utf8", windowsHide: true, timeout: 15_000 },
+          {
+            encoding: "utf8",
+            env: powerShell.env,
+            windowsHide: true,
+            timeout: 15_000,
+          },
         )
       : spawnSync("/bin/ps", ["-axo", "comm="], {
           encoding: "utf8",

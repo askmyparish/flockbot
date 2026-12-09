@@ -16,6 +16,7 @@ import { join, parse, resolve, sep } from "node:path";
 import { safeLogRecord } from "./diagnostics.js";
 import { ProcessLock } from "./process-lock.js";
 import { connectionProfileDirectory } from "./profile.js";
+import { windowsPowerShell } from "./windows-powershell.js";
 
 const FILE_BYTES = 1024 * 1024;
 const RECORD_BYTES = 16 * 1024;
@@ -123,11 +124,13 @@ function privateOnWindows(
     "}",
     "}",
   ].join("; ");
+  const powerShell = windowsPowerShell(process.env);
   return new Promise((resolve) => {
     const child = spawn(
-      `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+      powerShell.command,
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
       {
+        env: powerShell.env,
         // PowerShell's errors, such as which entry failed and why, go to the
         // connector's own stderr, which assistants keep as its log.
         stdio: ["pipe", "ignore", "inherit"],

@@ -23,10 +23,17 @@ jobs:
           - name: macOS
             os: macos-15
             arch: arm64
+            shell: bash
+          # pwsh leaves PowerShell 7's PSModulePath for the tests, as it does
+          # for an assistant started from a pwsh terminal.
           - name: Windows
             os: windows-2025
             arch: x64
+            shell: pwsh
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
