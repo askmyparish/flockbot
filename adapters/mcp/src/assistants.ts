@@ -6,6 +6,7 @@ import {
   closeSync,
   constants,
   existsSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -1760,6 +1761,9 @@ function writePrivate(path: string, text: string): void {
     created = true;
     try {
       writeFileSync(file, text);
+      // On disk before the rename, so a crash leaves the old file or the new
+      // one, never an empty file in place of the assistant's settings.
+      fsyncSync(file);
     } finally {
       closeSync(file);
     }

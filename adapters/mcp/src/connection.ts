@@ -2,9 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   existsSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -358,10 +361,14 @@ export class ParishConnection {
     }
     const temporary = join(this.#profile, `${randomUUID()}.json`);
     try {
-      writeFileSync(temporary, `${JSON.stringify(value)}\n`, {
-        mode: 0o600,
-        flag: "wx",
-      });
+      const file = openSync(temporary, "wx", 0o600);
+      try {
+        writeFileSync(file, `${JSON.stringify(value)}\n`);
+        // On disk before the rename, so a crash can't leave an empty record.
+        fsyncSync(file);
+      } finally {
+        closeSync(file);
+      }
       renameSync(temporary, this.#metadata);
     } catch {
       throw new ConnectionError("profile_unavailable");
