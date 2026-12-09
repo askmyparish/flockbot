@@ -14,8 +14,19 @@ permissions:
 
 jobs:
   native:
-    name: MCP on macOS
-    runs-on: macos-15
+    # The Windows app ships the same connector, so its tests run there too.
+    name: MCP on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-15
+            arch: arm64
+          - name: Windows
+            os: windows-2025
+            arch: x64
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,7 +38,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - name: Assert target architecture
-        run: node -e "if (process.arch !== 'arm64') process.exit(1)"
+        run: node -e "if (process.arch !== '${{ matrix.arch }}') process.exit(1)"
       - run: npm ci --ignore-scripts
       - name: Offline MCP contracts
         run: npx --no-install vitest run test/mcp
