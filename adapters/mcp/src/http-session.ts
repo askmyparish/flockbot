@@ -1,14 +1,5 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  lstatSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { join } from "node:path";
 import { Cookie, CookieJar } from "tough-cookie";
 import {
   FlockbotClient,
@@ -47,8 +38,8 @@ export interface HttpSessionDependencies {
   /** Hands a local URL to the user's default browser. */
   readonly open?: (url: string) => Promise<void>;
   readonly serve?: typeof serveSignInPage;
-  /** Where the session is kept; the profile folder's file by default. */
-  readonly storage?: (profile: string) => SessionBlob;
+  /** Where the session is kept, such as the Keychain. */
+  readonly storage: SessionBlob;
   /** Shows another sign-in surface, such as the Mac app, instead of the page. */
   readonly openSignIn?: (parish: string) => Promise<void>;
 }
@@ -62,27 +53,6 @@ interface Saved {
 export interface SessionBlob {
   get(): Promise<string | null>;
   set(text: string): Promise<void>;
-}
-
-/** Owner-only file in the connection's profile folder. */
-export function sessionFile(directory: string): SessionBlob {
-  const path = join(directory, "session.json");
-  return {
-    async get() {
-      if (!existsSync(path)) return null;
-      if (!lstatSync(path).isFile()) throw new Error();
-      return readFileSync(path, "utf8");
-    },
-    async set(text) {
-      const temporary = `${path}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temporary, text, { mode: 0o600, flag: "wx" });
-        renameSync(temporary, path);
-      } finally {
-        rmSync(temporary, { force: true });
-      }
-    },
-  };
 }
 
 /**
@@ -212,7 +182,7 @@ interface Exchange {
  * are limited to the same internal endpoints and classified the same way.
  */
 export function httpSessionFactory(
-  dependencies: HttpSessionDependencies = {},
+  dependencies: HttpSessionDependencies,
 ): SessionFactory {
   const underlying = dependencies.fetch ?? fetch;
   // The one path to Flocknote: sign-in and every later request identify alike.
@@ -230,10 +200,7 @@ export function httpSessionFactory(
     const parish = host.slice(0, -".flocknote.com".length);
     if (new Network(parish).origin !== options.origin)
       throw new FlockbotError("invalid_configuration");
-    const file = new SavedSession(
-      (dependencies.storage ?? sessionFile)(options.profile),
-      options.origin,
-    );
+    const file = new SavedSession(dependencies.storage, options.origin);
     const coordinator = new SerialCoordinator();
     const transport: Transport = async (request) => {
       const response = await send(request.url, {

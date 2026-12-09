@@ -933,7 +933,7 @@ describe("browser-owned local connection", () => {
     expect(f.factory).not.toHaveBeenCalled();
   });
 
-  it("authenticates interactively and reuses one stable browser profile across clients", async () => {
+  it("authenticates interactively and reuses the connection across clients", async () => {
     const f = fixture();
     await ready(f.connection);
     const metadata = readFileSync(join(f.profile, "connection.json"), "utf8");
@@ -943,7 +943,6 @@ describe("browser-owned local connection", () => {
     const options = f.factory.mock.calls.map(([options]) => options);
     expect(options[0]?.interactive).toBe(true);
     expect(options.slice(1).every((option) => !option.interactive)).toBe(true);
-    expect(new Set(options.map((option) => option.profile)).size).toBe(1);
     expect(
       options.every(
         (option) => option.origin === "https://example-parish.flocknote.com",

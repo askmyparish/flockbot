@@ -90,7 +90,6 @@ import {
 } from "./session.js";
 import { ProcessLockTimeoutError } from "./process-lock.js";
 import { QueueWaitTimeoutError } from "./serial-coordinator.js";
-import { connectionProfileDirectory } from "./profile.js";
 import {
   captureFailure,
   beginAuthDiagnosis,
@@ -201,16 +200,14 @@ function accepted(
 
 export function prepareProfile(profile: string): void {
   try {
-    for (const directory of [profile, join(profile, "browser")]) {
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const info = lstatSync(directory);
-      if (
-        !info.isDirectory() ||
-        (process.getuid && info.uid !== process.getuid())
-      )
-        throw new Error();
-      if (process.platform !== "win32") chmodSync(directory, 0o700);
-    }
+    mkdirSync(profile, { recursive: true, mode: 0o700 });
+    const info = lstatSync(profile);
+    if (
+      !info.isDirectory() ||
+      (process.getuid && info.uid !== process.getuid())
+    )
+      throw new Error();
+    if (process.platform !== "win32") chmodSync(profile, 0o700);
     for (const path of [
       join(profile, "connection.json"),
       join(profile, "coordination.sqlite"),
@@ -251,7 +248,7 @@ export class ParishConnection {
     | undefined;
 
   constructor(options: {
-    profile?: string;
+    profile: string;
     factory: SessionFactory;
     setupMs?: number;
     pollMs?: number;
@@ -260,8 +257,7 @@ export class ParishConnection {
     coordinator: SessionCoordinator;
     now?: () => number;
   }) {
-    this.#profile =
-      options.profile ?? join(connectionProfileDirectory(), "browser-v1");
+    this.#profile = options.profile;
     this.#metadata = join(this.#profile, "connection.json");
     this.#coordinator = options.coordinator;
     this.#now = options.now ?? (() => performance.now());
@@ -308,7 +304,6 @@ export class ParishConnection {
       await this.#dropSession();
     }
     const session = await this.#factory({
-      profile: join(this.#profile, "browser"),
       origin: this.#networkFor(saved).origin,
       interactive,
     });
@@ -1139,7 +1134,6 @@ export class ParishConnection {
       }
       await clearCredential?.();
       await this.#dropSession();
-      rmSync(join(this.#profile, "browser"), { recursive: true, force: true });
       rmSync(this.#metadata, { force: true });
     });
   }

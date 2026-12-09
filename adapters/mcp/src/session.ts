@@ -15,7 +15,6 @@ export interface FlocknoteSession {
 }
 
 export interface SessionOptions {
-  readonly profile: string;
   readonly origin: string;
   readonly interactive: boolean;
 }

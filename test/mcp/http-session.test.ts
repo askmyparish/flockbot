@@ -1,10 +1,4 @@
-import {
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,7 +11,6 @@ import {
 } from "../../adapters/mcp/src/session.js";
 import {
   httpSessionFactory,
-  sessionFile,
   type SessionBlob,
 } from "../../adapters/mcp/src/http-session.js";
 import { MCP_VERSION } from "../../adapters/mcp/src/version.js";
@@ -68,8 +61,19 @@ afterEach(async () => {
     rmSync(directory, { recursive: true, force: true });
 });
 
+/** Session storage held in memory, standing in for the Keychain. */
+function memoryStorage(): SessionBlob {
+  let text: string | null = null;
+  return {
+    get: async () => text,
+    set: async (value) => {
+      text = value;
+    },
+  };
+}
+
 /** A fictional Flocknote plus the sign-in page, joined without sockets. */
-function fixture(storage?: (profile: string) => SessionBlob) {
+function fixture(storage = memoryStorage()) {
   const profile = mkdtempSync(join(tmpdir(), "flockbot-http-unit-"));
   directories.push(profile);
   const calls: Call[] = [];
@@ -114,7 +118,7 @@ function fixture(storage?: (profile: string) => SessionBlob) {
   let openFails = false;
   const factory = httpSessionFactory({
     fetch: send,
-    ...(storage ? { storage } : {}),
+    storage,
     open: async (url) => {
       if (openFails) throw new Error("No fictional desktop");
       opened.push(url);
@@ -161,7 +165,7 @@ function fixture(storage?: (profile: string) => SessionBlob) {
   };
   /** A session that already signed in through the page. */
   const signedIn = async () => {
-    const session = await factory({ profile, origin, interactive: true });
+    const session = await factory({ origin, interactive: true });
     await session.signIn();
     expect((await submit()).body).toContain("You're signed in");
     await session.finishSignIn?.();
@@ -170,6 +174,7 @@ function fixture(storage?: (profile: string) => SessionBlob) {
   };
   return {
     profile,
+    storage,
     calls,
     routes,
     pages,
@@ -243,13 +248,12 @@ describe("plain-HTTP local connection", () => {
       ),
     );
 
-    const saved = files(f.profile);
-    const session = saved.find((file) => file.endsWith("session.json"));
-    expect(session).toBeDefined();
-    expect(statSync(session ?? "").mode & 0o777).toBe(0o600);
-    expect(readFileSync(session ?? "", "utf8")).toContain("fictional-session");
-    for (const file of saved) {
-      const text = readFileSync(file, "utf8");
+    const session = (await f.storage.get()) ?? "";
+    expect(session).toContain("fictional-session");
+    for (const text of [
+      session,
+      ...files(f.profile).map((file) => readFileSync(file, "utf8")),
+    ]) {
       expect(text).not.toContain(credentials.password);
       expect(text).not.toContain(credentials.email);
     }
@@ -284,7 +288,6 @@ describe("plain-HTTP local connection", () => {
     f.routes["POST login/twoFactorAuth"] = () =>
       json({ ...firstFactor, allowPasswordForFirstFactor: false });
     const session = await f.factory({
-      profile: f.profile,
       origin,
       interactive: true,
     });
@@ -301,7 +304,6 @@ describe("plain-HTTP local connection", () => {
       throw new Error("getaddrinfo ENOTFOUND example-parish.flocknote.com");
     };
     const session = await f.factory({
-      profile: f.profile,
       origin,
       interactive: true,
     });
@@ -316,7 +318,6 @@ describe("plain-HTTP local connection", () => {
     const f = fixture();
     f.failOpen();
     const session = await f.factory({
-      profile: f.profile,
       origin,
       interactive: true,
     });
@@ -332,7 +333,6 @@ describe("plain-HTTP local connection", () => {
   it("sends nothing without a saved session or outside the internal endpoints", async () => {
     const f = fixture();
     const fresh = await f.factory({
-      profile: f.profile,
       origin,
       interactive: false,
     });
@@ -362,14 +362,13 @@ describe("plain-HTTP local connection", () => {
         cookies: ["Flocknote=other-session; Path=/; Secure; HttpOnly"],
       },
     })}\n`;
-    const f = fixture(() => ({
+    const f = fixture({
       get: async () => text,
       set: async (value) => {
         text = value;
       },
-    }));
+    });
     const fresh = await f.factory({
-      profile: f.profile,
       origin,
       interactive: false,
     });
@@ -427,9 +426,8 @@ describe("plain-HTTP local connection", () => {
       ]);
     await session.request("navigation/groups");
     await session.request("user/userData");
-    // A new process reads the rotation from the saved file.
+    // A new process reads the rotation from the saved session.
     const restarted = await f.factory({
-      profile: f.profile,
       origin,
       interactive: false,
     });
@@ -439,9 +437,7 @@ describe("plain-HTTP local connection", () => {
       "Flocknote=fictional-rotated",
       "Flocknote=fictional-rotated",
     ]);
-    const saved = files(f.profile)
-      .map((file) => readFileSync(file, "utf8"))
-      .join("\n");
+    const saved = (await f.storage.get()) ?? "";
     expect(saved).toContain("fictional-rotated");
     expect(saved).not.toMatch(/fictional_tracker|fictional-foreign/);
   });
@@ -462,7 +458,6 @@ describe("plain-HTTP local connection", () => {
       session.request("network/getMetadata"),
     ]);
     const restarted = await f.factory({
-      profile: f.profile,
       origin,
       interactive: false,
     });
@@ -475,15 +470,13 @@ describe("plain-HTTP local connection", () => {
 
   it("reports a rotated cookie it couldn't save instead of keeping the old one", async () => {
     let failSaves = false;
-    const f = fixture((profile) => {
-      const file = sessionFile(profile);
-      return {
-        get: () => file.get(),
-        async set(text) {
-          if (failSaves) throw new Error("Fictional storage failure");
-          await file.set(text);
-        },
-      };
+    const memory = memoryStorage();
+    const f = fixture({
+      get: () => memory.get(),
+      async set(text) {
+        if (failSaves) throw new Error("Fictional storage failure");
+        await memory.set(text);
+      },
     });
     const session = await f.signedIn();
     f.routes["GET navigation/groups"] = () =>
@@ -539,7 +532,7 @@ describe("plain-HTTP local connection", () => {
       "https://flocknote.com",
     ])
       await expect(
-        f.factory({ profile: f.profile, origin: other, interactive: false }),
+        f.factory({ origin: other, interactive: false }),
       ).rejects.toMatchObject({ code: "invalid_configuration" });
   });
 });

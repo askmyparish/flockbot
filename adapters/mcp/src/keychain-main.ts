@@ -185,7 +185,7 @@ async function signIn(): Promise<void> {
     connectWaitMs: REQUEST_MS + 5_000,
     coordinator: connectionLock(),
     factory: httpSessionFactory({
-      storage: () => session,
+      storage: session,
       open: async () => {},
       serve: async (options) => {
         outcome = await options.signIn({ email: email.trim(), password });
@@ -319,7 +319,7 @@ async function main(): Promise<void> {
   const connection = new ParishConnection({
     profile,
     factory: httpSessionFactory({
-      storage: () => session,
+      storage: session,
       ...(openSignIn ? { openSignIn } : {}),
       // Spike test hook: hand the page address to a local test script
       // through an owner-only file instead of opening a browser.
