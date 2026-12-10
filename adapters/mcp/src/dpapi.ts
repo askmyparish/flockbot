@@ -27,7 +27,8 @@ export type CommandRunner = (
   input?: string,
 ) => Promise<CommandResult>;
 
-const COMMAND_LIMIT_MS = 10_000;
+// A cold Windows PowerShell start can take 20s on a busy machine.
+const COMMAND_LIMIT_MS = 30_000;
 const MAX_COMMAND_OUTPUT = 16 * 1024;
 
 /** Secrets travel only on private stdio pipes. Child stderr is discarded. */
@@ -63,7 +64,9 @@ function dpapiScript(operation: "Protect" | "Unprotect"): string {
     "$ErrorActionPreference='Stop'",
     `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit ${EXIT_POLICY} }`,
     "try {",
-    "Add-Type -AssemblyName System.Security",
+    // Loading the assembly directly avoids Add-Type's module autoload, which
+    // can rebuild the module cache on a fresh profile.
+    "[void][Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a')",
     "$in=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())",
     `$out=[Security.Cryptography.ProtectedData]::${operation}($in,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)`,
     "[Console]::Out.Write([Convert]::ToBase64String($out))",

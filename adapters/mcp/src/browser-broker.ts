@@ -569,7 +569,8 @@ export class BrowserService {
     try {
       return await startup.runExclusive(
         "broker-start",
-        AbortSignal.timeout(25_000),
+        // Covers another client's full launch wait below.
+        AbortSignal.timeout(60_000),
         async () => {
           const saved = await readDescriptor(this.#profile);
           if (saved) {
@@ -598,7 +599,9 @@ export class BrowserService {
             child.once("error", () => undefined);
             child.unref();
           }
-          const deadline = performance.now() + 25_000;
+          // A new owner encrypts its descriptor with DPAPI before publishing,
+          // which on Windows can take as long as the 30s command limit.
+          const deadline = performance.now() + 45_000;
           while (performance.now() < deadline) {
             const ready = await readDescriptor(this.#profile);
             if (ready?.runtime === this.#runtime) {
