@@ -84,7 +84,11 @@ async function prepare(directory: string): Promise<void> {
       // load; import the ACL cmdlets from this PowerShell's own install.
       "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security')",
       "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
-      "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
+      "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
+      "$sid=$me.User",
+      // An elevated administrator's new files belong to the token's default
+      // owner (Administrators), which that user already controls.
+      "$owners=@($sid.Value,$me.Owner.Value)",
       ...(created
         ? [
             "$acl=New-Object Security.AccessControl.DirectorySecurity",
@@ -100,7 +104,7 @@ async function prepare(directory: string): Promise<void> {
       "$item=Get-Item -LiteralPath $path -Force",
       "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){exit 1}",
       "$acl=Get-Acl -LiteralPath $path",
-      "if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value){exit 1}",
+      "if($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){exit 1}",
       "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
       "if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value){exit 1}",
       "}",
