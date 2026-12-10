@@ -80,6 +80,9 @@ async function prepare(directory: string): Promise<void> {
     // The path goes only over private stdin; never through a shell interpolation.
     const script = [
       "$ErrorActionPreference='Stop'",
+      // A parent pwsh 7 puts its own modules on PSModulePath, which 5.1 cannot
+      // load; import the ACL cmdlets from this PowerShell's own install.
+      "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security')",
       "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
       "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
       ...(created
