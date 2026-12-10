@@ -53,10 +53,10 @@ function regular(entry: Stats): void {
 // shell interpolation.
 async function windowsAcl(path: string, body: string[]): Promise<boolean> {
   const script = [
+    // Only .NET calls, no cmdlets: autoloading a module can take PowerShell
+    // 10-20s on a fresh profile, and a parent pwsh 7's PSModulePath can stop
+    // 5.1 loading its own modules at all.
     "$ErrorActionPreference='Stop'",
-    // A parent pwsh 7 puts its own modules on PSModulePath, which 5.1 cannot
-    // load; import the ACL cmdlets from this PowerShell's own install.
-    "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security')",
     "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
     "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
     "$sid=$me.User",
@@ -74,12 +74,11 @@ async function windowsAcl(path: string, body: string[]): Promise<boolean> {
 }
 
 const protect = [
-  "$acl=New-Object Security.AccessControl.DirectorySecurity",
+  "$acl=[Security.AccessControl.DirectorySecurity]::new()",
   "$acl.SetOwner($sid)",
   "$acl.SetAccessRuleProtection($true,$false)",
-  "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')",
-  "$acl.AddAccessRule($rule)",
-  "Set-Acl -LiteralPath $p -AclObject $acl",
+  "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))",
+  "[IO.Directory]::SetAccessControl($p,$acl)",
 ];
 
 // Refuse ACLs granting anyone other than this OS user access. Another
@@ -88,8 +87,8 @@ const verify = [
   "$paths=@($p)+@([IO.Directory]::GetFileSystemEntries($p))",
   "foreach($path in $paths){",
   // One element: a "; " between try{} and catch{} is a parse error.
-  "try{$item=Get-Item -LiteralPath $path -Force; $acl=Get-Acl -LiteralPath $path} catch{if($path -eq $p -or (Test-Path -LiteralPath $path)){exit 1}; continue}",
-  "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){exit 1}",
+  "try{$attr=[IO.File]::GetAttributes($path); if($attr -band [IO.FileAttributes]::Directory){$acl=[IO.Directory]::GetAccessControl($path)}else{$acl=[IO.File]::GetAccessControl($path)}} catch{if($path -eq $p -or [IO.File]::Exists($path) -or [IO.Directory]::Exists($path)){exit 1}; continue}",
+  "if($attr -band [IO.FileAttributes]::ReparsePoint){exit 1}",
   "if($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){exit 1}",
   "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
   "if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value){exit 1}",
