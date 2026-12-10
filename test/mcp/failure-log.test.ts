@@ -176,8 +176,11 @@ describe("bounded private failure log", () => {
       }),
     ).toBe(false);
     expect(fs.readFileSync(f.current, "utf8")).toBe(text);
-    expect(fs.statSync(f.path).mode & 0o777).toBe(0o700);
-    expect(fs.statSync(f.current).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX mode bits; the source checks its ACLs instead.
+    if (process.platform !== "win32") {
+      expect(fs.statSync(f.path).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(f.current).mode & 0o777).toBe(0o600);
+    }
   });
 
   it.each([false, true])(
@@ -382,5 +385,6 @@ describe("bounded private failure log", () => {
     expect(saved).toHaveLength(40);
     expect(saved.map((r) => r?.operationId).sort()).toEqual(ids.sort());
     expect(new Set(ids).size).toBe(40);
-  });
+    // Four Node processes each launching PowerShell outlast the 5s default.
+  }, 30_000);
 });
