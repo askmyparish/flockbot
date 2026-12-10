@@ -6,8 +6,11 @@ import {
   ftruncateSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
+  renameSync,
+  rmSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -45,20 +48,94 @@ function regular(entry: Stats): void {
     throw new Error("Diagnostic storage unavailable");
 }
 
+// Node mode bits do not establish Windows privacy, so Windows paths go through
+// PowerShell ACL checks. The path goes only over private stdin; never through a
+// shell interpolation.
+async function windowsAcl(path: string, body: string[]): Promise<boolean> {
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    // A parent pwsh 7 puts its own modules on PSModulePath, which 5.1 cannot
+    // load; import the ACL cmdlets from this PowerShell's own install.
+    "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security')",
+    "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
+    "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
+    "$sid=$me.User",
+    // An elevated administrator's new files belong to the token's default
+    // owner (Administrators), which that user already controls.
+    "$owners=@($sid.Value,$me.Owner.Value)",
+    ...body,
+  ].join("; ");
+  const result = await runCommand(
+    `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+    Buffer.from(path).toString("base64"),
+  );
+  return result.status === 0;
+}
+
+const protect = [
+  "$acl=New-Object Security.AccessControl.DirectorySecurity",
+  "$acl.SetOwner($sid)",
+  "$acl.SetAccessRuleProtection($true,$false)",
+  "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')",
+  "$acl.AddAccessRule($rule)",
+  "Set-Acl -LiteralPath $p -AclObject $acl",
+];
+
+// Refuse ACLs granting anyone other than this OS user access. Another
+// process's SQLite journal can vanish mid-check; the directory itself cannot.
+const verify = [
+  "$paths=@($p)+@([IO.Directory]::GetFileSystemEntries($p))",
+  "foreach($path in $paths){",
+  // One element: a "; " between try{} and catch{} is a parse error.
+  "try{$item=Get-Item -LiteralPath $path -Force; $acl=Get-Acl -LiteralPath $path} catch{if($path -eq $p -or (Test-Path -LiteralPath $path)){exit 1}; continue}",
+  "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){exit 1}",
+  "if($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){exit 1}",
+  "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
+  "if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value){exit 1}",
+  "}",
+  "}",
+];
+
+/** Windows directories this process created or already verified. */
+const privateDirectories = new Set<string>();
+
+/**
+ * Protect a new Windows directory under a staging name, then move it into
+ * place, so no process ever sees it with inherited ACLs. A process that loses
+ * the race verifies the winner's directory instead.
+ */
+async function createWindowsDirectory(directory: string): Promise<void> {
+  const staging = mkdtempSync(`${directory}-`);
+  try {
+    if (!(await windowsAcl(staging, protect)))
+      throw new Error("Diagnostic storage unavailable");
+    try {
+      renameSync(staging, directory);
+      privateDirectories.add(directory);
+    } catch (error) {
+      if (!info(directory)) throw error;
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
 async function prepare(directory: string): Promise<void> {
   const root = parse(directory).root;
   let current = root;
-  let created = false;
   for (const part of directory.slice(root.length).split(sep)) {
     current = join(current, part);
     let entry = info(current);
     if (!entry) {
-      try {
-        mkdirSync(current, { mode: 0o700 });
-        created = current === directory;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
+      if (current === directory && process.platform === "win32")
+        await createWindowsDirectory(directory);
+      else
+        try {
+          mkdirSync(current, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
       entry = lstatSync(current);
     }
     if (!entry.isDirectory() || entry.isSymbolicLink())
@@ -74,48 +151,12 @@ async function prepare(directory: string): Promise<void> {
     const entry = info(join(directory, name));
     if (entry) regular(entry);
   }
-  if (process.platform === "win32") {
-    // Node mode bits do not establish Windows privacy. Protect a new directory,
-    // and refuse existing ACLs granting anyone other than this OS user access.
-    // The path goes only over private stdin; never through a shell interpolation.
-    const script = [
-      "$ErrorActionPreference='Stop'",
-      // A parent pwsh 7 puts its own modules on PSModulePath, which 5.1 cannot
-      // load; import the ACL cmdlets from this PowerShell's own install.
-      "Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security')",
-      "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
-      "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
-      "$sid=$me.User",
-      // An elevated administrator's new files belong to the token's default
-      // owner (Administrators), which that user already controls.
-      "$owners=@($sid.Value,$me.Owner.Value)",
-      ...(created
-        ? [
-            "$acl=New-Object Security.AccessControl.DirectorySecurity",
-            "$acl.SetOwner($sid)",
-            "$acl.SetAccessRuleProtection($true,$false)",
-            "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')",
-            "$acl.AddAccessRule($rule)",
-            "Set-Acl -LiteralPath $p -AclObject $acl",
-          ]
-        : []),
-      "$paths=@($p)+@(Get-ChildItem -LiteralPath $p -Force | ForEach-Object {$_.FullName})",
-      "foreach($path in $paths){",
-      "$item=Get-Item -LiteralPath $path -Force",
-      "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){exit 1}",
-      "$acl=Get-Acl -LiteralPath $path",
-      "if($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){exit 1}",
-      "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
-      "if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value){exit 1}",
-      "}",
-      "}",
-    ].join("; ");
-    const result = await runCommand(
-      `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-      Buffer.from(directory).toString("base64"),
-    );
-    if (result.status !== 0) throw new Error("Diagnostic storage unavailable");
+  // Launching PowerShell is slow, so each process checks ACLs once per
+  // directory; the cheap link, mode, and descriptor checks run on every access.
+  if (process.platform === "win32" && !privateDirectories.has(directory)) {
+    if (!(await windowsAcl(directory, verify)))
+      throw new Error("Diagnostic storage unavailable");
+    privateDirectories.add(directory);
   }
 }
 
