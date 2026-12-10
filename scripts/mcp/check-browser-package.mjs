@@ -80,6 +80,12 @@ try {
     ...(process.platform === "win32"
       ? { SystemRoot: process.env.SystemRoot, TEMP: scratch, TMP: scratch }
       : {}),
+    // Hosts with many PowerShell modules, such as GitHub's Windows image,
+    // point this at a prebuilt module index. Without it, every Windows
+    // PowerShell launch here rebuilds the index, which takes 20-30s.
+    ...(process.env.PSModuleAnalysisCachePath
+      ? { PSModuleAnalysisCachePath: process.env.PSModuleAnalysisCachePath }
+      : {}),
   };
   let command = process.execPath;
   let runtimeEntry = join(payload, "server/index.mjs");
