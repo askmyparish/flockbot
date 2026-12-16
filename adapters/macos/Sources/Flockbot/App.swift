@@ -284,12 +284,21 @@ struct ContentView: View {
   @EnvironmentObject private var app: AppDelegate
   @State private var confirmingSignOut = false
   @State private var showingMore = false
+  /// Less common assistants shown above More assistants since the window
+  /// opened. One stays there after a disconnect, so its row doesn't vanish
+  /// under the pointer.
+  @State private var promoted: Set<Assistant> = []
 
-  /// Whether a less common assistant is connected or has an error to show.
-  private var moreInUse: Bool {
-    Assistant.allCases.contains {
-      !$0.isCommon && (model.connected.contains($0) || model.errors[$0] != nil)
-    }
+  /// Common assistants, plus any other that is connected or has an error to
+  /// show, so neither is ever hidden under More assistants.
+  private func listed(_ assistant: Assistant) -> Bool {
+    assistant.isCommon || promoted.contains(assistant) || model.connected.contains(assistant)
+      || model.errors[assistant] != nil
+  }
+
+  private func promoteInUse() {
+    promoted.formUnion(model.connected.filter { !$0.isCommon })
+    promoted.formUnion(model.errors.keys.filter { !$0.isCommon })
   }
 
   var body: some View {
@@ -313,26 +322,23 @@ struct ContentView: View {
           }
         }
         Section {
-          ForEach(Assistant.allCases.filter(\.isCommon)) {
+          ForEach(Assistant.allCases.filter(listed)) {
             AssistantRow(model: model, assistant: $0)
           }
-          // The rest stay out of the way until someone looks for them. The
-          // group stays open while one of them is connected or failed, so
-          // neither is ever hidden.
-          DisclosureGroup(
-            "More assistants",
-            isExpanded: Binding(
-              get: { showingMore || moreInUse }, set: { showingMore = $0 })
-          ) {
-            // The group is one row of the form, so it draws the lines that
-            // the form draws between the rows above.
-            VStack(spacing: 10) {
-              ForEach(Assistant.allCases.filter { !$0.isCommon }) {
-                Divider()
-                AssistantRow(model: model, assistant: $0)
+          // The rest stay out of the way until someone looks for them.
+          let more = Assistant.allCases.filter { !listed($0) }
+          if !more.isEmpty {
+            DisclosureGroup("More assistants", isExpanded: $showingMore) {
+              // The group is one row of the form, so it draws the lines that
+              // the form draws between the rows above.
+              VStack(spacing: 10) {
+                ForEach(more) {
+                  Divider()
+                  AssistantRow(model: model, assistant: $0)
+                }
               }
+              .padding(.top, 10)
             }
-            .padding(.top, 10)
           }
         } header: {
           Text("Assistants")
@@ -378,6 +384,8 @@ struct ContentView: View {
       .padding(.bottom, 18)
     }
     .frame(width: 480)
+    .onChange(of: model.connected) { _ in promoteInUse() }
+    .onChange(of: model.errors) { _ in promoteInUse() }
     .confirmationDialog(
       "Sign out of Flocknote on this Mac?", isPresented: $confirmingSignOut,
       titleVisibility: .visible
