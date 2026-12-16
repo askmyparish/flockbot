@@ -433,7 +433,7 @@ export function createFlocknoteServer(
     {
       title: "Check which Flocknote parish is connected",
       description:
-        "Report which Flocknote parish this computer is signed in to and its saved connection state, without opening a browser or making an authentication request. Use when asked whether Flockbot is connected, or to which parish, and after sign-in; ordinary work needs no preliminary status call. Ready means sign-in previously completed, not a fresh live check.",
+        "Report which Flocknote parish this computer is signed in to, its saved connection state, and the running Flockbot version, without opening a browser or making an authentication request. Use when asked whether Flockbot is connected, to which parish, or which version is running, and after sign-in; ordinary work needs no preliminary status call. Ready means sign-in previously completed, not a fresh live check.",
       inputSchema: { verboseDiagnostics },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -445,6 +445,7 @@ export function createFlocknoteServer(
           return {
             ok: true,
             ...status,
+            runningVersion: MCP_VERSION,
             message: statusMessage(status, MESSAGES),
           };
         },

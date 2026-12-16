@@ -34,6 +34,7 @@ import {
   recordResponse,
 } from "../../adapters/mcp/src/diagnostics.js";
 import { FailureLog } from "../../adapters/mcp/src/failure-log.js";
+import { MCP_VERSION } from "../../adapters/mcp/src/version.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -632,7 +633,10 @@ describe("Flocknote MCP contract", () => {
       },
     });
     expect(await count()).not.toHaveProperty("update");
-    expect(await status()).toMatchObject({ update: { version: "0.3.0" } });
+    expect(await status()).toMatchObject({
+      runningVersion: MCP_VERSION,
+      update: { version: "0.3.0" },
+    });
     expect(await status()).toMatchObject({ update: { version: "0.3.0" } });
   });
 
@@ -1161,6 +1165,7 @@ describe("Flocknote MCP contract", () => {
     expect(status.structuredContent).toMatchObject({
       ok: true,
       state: "not_configured",
+      runningVersion: MCP_VERSION,
     });
     const failed = await client.callTool({
       name: "connect",
