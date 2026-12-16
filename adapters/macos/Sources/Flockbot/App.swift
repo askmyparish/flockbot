@@ -328,7 +328,7 @@ struct ContentView: View {
           // The rest stay out of the way until someone looks for them.
           let more = Assistant.allCases.filter { !listed($0) }
           if !more.isEmpty {
-            DisclosureGroup("More assistants", isExpanded: $showingMore) {
+            DisclosureGroup(isExpanded: $showingMore) {
               // The group is one row of the form, so it draws the lines that
               // the form draws between the rows above.
               VStack(spacing: 10) {
@@ -338,6 +338,16 @@ struct ContentView: View {
                 }
               }
               .padding(.top, 10)
+            } label: {
+              // On macOS only the chevron toggles the group; the whole row should.
+              Button {
+                withAnimation { showingMore.toggle() }
+              } label: {
+                Text("More assistants")
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
             }
           }
         } header: {
