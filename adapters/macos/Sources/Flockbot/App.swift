@@ -284,10 +284,32 @@ struct ContentView: View {
   @EnvironmentObject private var app: AppDelegate
   @State private var confirmingSignOut = false
   @State private var showingMore = false
+  @State private var contentHeight: CGFloat = 0
+  @State private var window: NSWindow?
   /// Less common assistants shown above More assistants since the window
   /// opened. One stays there after a disconnect, so its row doesn't vanish
   /// under the pointer.
   @State private var promoted: Set<Assistant> = []
+
+  /// The tallest the content can be on the window's screen. The hidden title
+  /// bar still counts toward the window's height.
+  private var screenHeight: CGFloat {
+    ((window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 700)
+      - NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
+  }
+
+  /// A window grows downward from its top edge, so growing can run it past the
+  /// bottom of the screen; move it up just enough to stay on screen.
+  private func keepOnScreen() {
+    DispatchQueue.main.async {
+      guard let window, let visible = window.screen?.visibleFrame,
+        window.frame.minY < visible.minY
+      else { return }
+      var frame = window.frame
+      frame.origin.y = visible.minY
+      window.setFrame(frame, display: true, animate: true)
+    }
+  }
 
   /// Common assistants, plus any other that is connected or has an error to
   /// show, so neither is ever hidden under More assistants.
@@ -302,98 +324,107 @@ struct ContentView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      header
-      Form {
-        if !model.installedDurably {
-          Section { install }
-        }
-        Section {
-          flocknote
-        } header: {
-          Text("Flocknote")
-        } footer: {
-          if model.checked && !model.signedIn {
-            Label(
-              "Your password is sent only to Flocknote and is never saved.",
-              systemImage: "lock.fill"
-            )
-            .modifier(FooterStyle())
+    // The window fits its content until that is taller than the screen, then
+    // scrolls, so an expanded list never pushes rows past the screen edges.
+    ScrollView {
+      VStack(spacing: 0) {
+        header
+        Form {
+          if !model.installedDurably {
+            Section { install }
           }
-        }
-        Section {
-          ForEach(Assistant.allCases.filter(listed)) {
-            AssistantRow(model: model, assistant: $0)
-          }
-          // The rest stay out of the way until someone looks for them.
-          let more = Assistant.allCases.filter { !listed($0) }
-          if !more.isEmpty {
-            DisclosureGroup(isExpanded: $showingMore) {
-              // The group is one row of the form, so it draws the lines that
-              // the form draws between the rows above.
-              VStack(spacing: 10) {
-                ForEach(more) {
-                  Divider()
-                  AssistantRow(model: model, assistant: $0)
-                }
-              }
-              .padding(.top, 10)
-            } label: {
-              // On macOS only the chevron toggles the group; the whole row should.
-              Button {
-                withAnimation { showingMore.toggle() }
-              } label: {
-                Text("More assistants")
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
+          Section {
+            flocknote
+          } header: {
+            Text("Flocknote")
+          } footer: {
+            if model.checked && !model.signedIn {
+              Label(
+                "Your password is sent only to Flocknote and is never saved.",
+                systemImage: "lock.fill"
+              )
+              .modifier(FooterStyle())
             }
           }
-        } header: {
-          Text("Assistants")
-        } footer: {
-          if let assistantsFooter {
-            Text(assistantsFooter)
-              .font(.callout)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity)
+          Section {
+            ForEach(Assistant.allCases.filter(listed)) {
+              AssistantRow(model: model, assistant: $0)
+            }
+            // The rest stay out of the way until someone looks for them.
+            let more = Assistant.allCases.filter { !listed($0) }
+            if !more.isEmpty {
+              DisclosureGroup(isExpanded: $showingMore) {
+                // The group is one row of the form, so it draws the lines that
+                // the form draws between the rows above.
+                VStack(spacing: 10) {
+                  ForEach(more) {
+                    Divider()
+                    AssistantRow(model: model, assistant: $0)
+                  }
+                }
+                .padding(.top, 10)
+              } label: {
+                // On macOS only the chevron toggles the group; the whole row should.
+                Button {
+                  withAnimation { showingMore.toggle() }
+                } label: {
+                  Text("More assistants")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+              }
+            }
+          } header: {
+            Text("Assistants")
+          } footer: {
+            if let assistantsFooter {
+              Text(assistantsFooter)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+            }
           }
         }
-      }
-      .formStyle(.grouped)
-      .confirmationDialog(
-        "Quit Claude?",
-        isPresented: Binding(
-          get: { model.confirmingQuit != nil }, set: { if !$0 { model.confirmingQuit = nil } }),
-        titleVisibility: .visible, presenting: model.confirmingQuit
-      ) { assistant in
-        let connecting = !model.connected.contains(assistant)
-        Button(connecting ? "Quit Claude and Connect" : "Quit Claude and Disconnect") {
-          model.change(assistant)
+        .formStyle(.grouped)
+        .confirmationDialog(
+          "Quit Claude?",
+          isPresented: Binding(
+            get: { model.confirmingQuit != nil }, set: { if !$0 { model.confirmingQuit = nil } }),
+          titleVisibility: .visible, presenting: model.confirmingQuit
+        ) { assistant in
+          let connecting = !model.connected.contains(assistant)
+          Button(connecting ? "Quit Claude and Connect" : "Quit Claude and Disconnect") {
+            model.change(assistant)
+          }
+        } message: { assistant in
+          Text(
+            "Claude has to be closed while Flockbot changes its settings. Any chat or Code session running in Claude will stop."
+              + (model.connected.contains(assistant) ? "" : " Open Claude again to use Flockbot."))
         }
-      } message: { assistant in
-        Text(
-          "Claude has to be closed while Flockbot changes its settings. Any chat or Code session running in Claude will stop."
-            + (model.connected.contains(assistant) ? "" : " Open Claude again to use Flockbot."))
-      }
-      // Let the window background show through so header, form and footer share one surface.
-      .scrollContentBackground(.hidden)
-      .scrollDisabled(true)
-      .fixedSize(horizontal: false, vertical: true)
-      VStack(spacing: 2) {
-        Text("Flockbot is independent and not affiliated with Flocknote.")
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-          as? String
-        {
-          Text("Version \(version)")
+        // Let the window background show through so header, form and footer share one surface.
+        .scrollContentBackground(.hidden)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 2) {
+          Text("Flockbot is independent and not affiliated with Flocknote.")
+          if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            as? String
+          {
+            Text("Version \(version)")
+          }
         }
+        .font(.footnote)
+        .foregroundStyle(.tertiary)
+        .padding(.bottom, 18)
       }
-      .font(.footnote)
-      .foregroundStyle(.tertiary)
-      .padding(.bottom, 18)
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+        contentHeight = $0
+        keepOnScreen()
+      }
     }
-    .frame(width: 480)
+    .frame(width: 480, height: contentHeight > 0 ? min(contentHeight, screenHeight) : nil)
+    .background(WindowReader(window: $window))
     .onChange(of: model.connected) { _ in promoteInUse() }
     .onChange(of: model.errors) { _ in promoteInUse() }
     .confirmationDialog(
@@ -503,6 +534,20 @@ struct ContentView: View {
       }
     }
   }
+}
+
+/// Hands back the window that hosts a view, once it has one.
+struct WindowReader: NSViewRepresentable {
+  @Binding var window: NSWindow?
+
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    // The view joins its window after this returns.
+    DispatchQueue.main.async { window = view.window }
+    return view
+  }
+
+  func updateNSView(_ view: NSView, context: Context) {}
 }
 
 struct FooterStyle: ViewModifier {
