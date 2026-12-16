@@ -431,9 +431,9 @@ export function createFlocknoteServer(
   server.registerTool(
     "status",
     {
-      title: "Check local Flocknote connection",
+      title: "Check which Flocknote parish is connected",
       description:
-        "Report saved local connection state without opening a browser or making an authentication request. Use for connection questions or after sign-in; ordinary work needs no preliminary status call. Ready means sign-in previously completed, not a fresh live check.",
+        "Report which Flocknote parish this computer is signed in to and its saved connection state, without opening a browser or making an authentication request. Use when asked whether Flockbot is connected, or to which parish, and after sign-in; ordinary work needs no preliminary status call. Ready means sign-in previously completed, not a fresh live check.",
       inputSchema: { verboseDiagnostics },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

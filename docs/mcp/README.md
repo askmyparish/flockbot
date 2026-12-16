@@ -34,7 +34,7 @@ sign-in codes are not supported.
 
 | Tool | Behavior |
 | --- | --- |
-| `status` | Report saved readiness or pending/required setup without a live request |
+| `status` | Report the signed-in parish and saved readiness or pending/required setup without a live request |
 | `connect` | Open the Flockbot app to sign in to a parish subdomain |
 | `groups` | Return group identifiers, names and Everyone status; optional `refresh` |
 | `subscriber_count` | Fetch a current count without member records |
