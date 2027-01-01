@@ -29,7 +29,7 @@ says which version that is, and each version's changes are in its
 [changelog](./adapters/mcp/CHANGELOG.md).
 
 **[Download Flockbot for Windows](https://github.com/askmyparish/flockbot/releases/download/windows-feed/Flockbot-win-x64-Setup.exe)**
-for Windows 10 or later, or the
+for Windows 11, or the
 [Windows on Arm version](https://github.com/askmyparish/flockbot/releases/download/windows-feed/Flockbot-win-arm64-Setup.exe).
 Run the setup program, then sign in to your parish's Flocknote. Flockbot
 updates itself after that. These links also always serve the newest version,
