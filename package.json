@@ -35,17 +35,17 @@
   },
   "dependencies": {
     "parse5": "8.1.1",
-    "tough-cookie": "6.1.0"
+    "tough-cookie": "6.1.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.7",
-    "@changesets/cli": "3.0.3",
-    "@types/node": "22.20.5",
+    "@biomejs/biome": "2.6.12",
+    "@changesets/cli": "3.2.0",
+    "@types/node": "22.20.8",
     "@types/node-fetch": "2.6.13",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2",
-    "undici": "8.12.4",
-    "vitest": "5.1.0"
+    "typescript": "7.1.2",
+    "undici": "8.14.1",
+    "vitest": "5.1.2"
   },
   "workspaces": [
     "adapters/zapier",
