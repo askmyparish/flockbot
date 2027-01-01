@@ -187,8 +187,4 @@ if ! gh release view "$feed_tag" --repo "$repo" > /dev/null 2>&1; then
 fi
 gh release upload "$feed_tag" "$out/appcast.xml" "$out/Flockbot.dmg" --repo "$repo" --clobber
 gh release edit "$feed_tag" --repo "$repo" --notes "$page" > /dev/null
-# Releases up to 0.3.1 offered a zip; leaving it would hand out an old copy.
-if feed_has Flockbot.zip; then
-  gh release delete-asset "$feed_tag" Flockbot.zip --repo "$repo" --yes
-fi
 echo "Released Flockbot for Mac $version."
