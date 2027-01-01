@@ -55,6 +55,8 @@ swift build --quiet -c release --package-path "$package"
 cp "$package/.build/release/Flockbot" "$app/Contents/MacOS/Flockbot"
 cp -R "$package/.build/release/Sparkle.framework" "$app/Contents/Frameworks/"
 cp "$package/.build/artifacts/sparkle/Sparkle/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
+# The standard About panel shows Credits.rtf under the version.
+cp "$package/Credits.rtf" "$app/Contents/Resources/Credits.rtf"
 
 updates=""
 if [[ -f "$package/sparkle-public-key" ]]; then
@@ -81,7 +83,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>Independent; not affiliated with Flocknote.</string>
+  <key>NSHumanReadableCopyright</key><string>© 2027 Phad Digital Marketing, Ltd.&#10;Independent; not affiliated with Flocknote.</string>
   $updates
 </dict>
 </plist>
