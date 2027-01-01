@@ -20,11 +20,12 @@ _Avoid_: Account when referring to an integration's saved connection
 A Flockbot connection belonging to one operating-system user on one computer. That user's assistant applications share the connection; another operating-system user has a separate connection.
 _Avoid_: Computer-wide account when referring to a local user's connection
 
-**Local Flocknote browser profile**:
-A dedicated browser profile belonging to one local Flockbot connection. The browser
-retains authentication state and performs the connector's internal API requests.
-It is separate from the user's everyday browser and from an assistant's plugin
-installation. Sign-in happens on Flocknote's own website.
+**Saved Flocknote session**:
+The Flocknote session a local Flockbot connection keeps between uses, held in the
+operating system's credential store (the macOS Keychain or Windows Credential
+Manager) rather than in a file. Sign-in happens in Flockbot's own sign-in on that
+computer, which sends the password only to Flocknote; the password is never saved.
+_Avoid_: Browser profile, which the connector no longer uses
 
 **Flocknote session**:
 An established authenticated interaction with Flocknote that can be reused until Flocknote no longer accepts it. Reusing a session is distinct from logging in again.
