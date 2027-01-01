@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Publishes a Flockbot.app update from a clean checkout of a commit on main:
-# builds, signs and notarizes the app, uploads its zip to a release of its own,
-# then updates the appcast that installed copies check, along with the
-# Flockbot.zip download link for new installs.
+# builds and signs the app, packs it in a signed and notarized disk image,
+# uploads that to a release of its own, then updates the appcast that
+# installed copies check and the Flockbot.dmg download link for new installs.
 #
 #   FLOCKBOT_SIGN_IDENTITY="Developer ID Application: Name (TEAMID)" \
 #   FLOCKBOT_NOTARY_PROFILE=flockbot \
@@ -18,8 +18,9 @@
 # feed from the files that release already published. It refuses to replace an
 # appcast that already offers a newer build.
 #
-# --dry-run writes the zip and appcast to build/release without notarizing or
-# uploading, and accepts a dirty tree and an ad hoc signature.
+# --dry-run writes the disk image and appcast to build/release without
+# signing the image, notarizing or uploading, and accepts a dirty tree and an
+# ad hoc signature.
 set -euo pipefail
 
 repo="askmyparish/flockbot"
@@ -83,35 +84,44 @@ fi
 
 rm -rf "$out"
 mkdir -p "$out"
-zip="$out/Flockbot-$version.zip"
+dmg="$out/Flockbot-$version.dmg"
 
 if $resume; then
   echo "$tag is published; finishing its feed from the files it published."
   gh release download "$tag" --repo "$repo" --dir "$out"
-  [[ -f "$zip" && -f "$out/appcast.xml" ]] || fail "$tag is missing its zip or appcast.xml."
+  [[ -f "$dmg" && -f "$out/appcast.xml" ]] || fail "$tag is missing its disk image or appcast.xml."
 else
   "$package/build.sh" > /dev/null
   build="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Contents/Info.plist")"
 
-  archive() { ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"; }
-  archive
+  # One disk image serves new installs and Sparkle updates alike. It holds the
+  # app and a link to Applications, so people install by dragging one onto
+  # the other, and it carries no license agreement, which would stop Sparkle
+  # from mounting it.
+  staging="$(mktemp -d)"
+  ditto "$app" "$staging/Flockbot.app"
+  ln -s /Applications "$staging/Applications"
+  hdiutil create -quiet -volname Flockbot -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg"
+  rm -rf "$staging"
 
   if ! $dry_run; then
-    # notarytool can finish without error for a rejected upload, so check the status.
-    xcrun notarytool submit "$zip" --keychain-profile "$FLOCKBOT_NOTARY_PROFILE" \
+    codesign --sign "$FLOCKBOT_SIGN_IDENTITY" --timestamp "$dmg"
+    # Notarizing the disk image covers the app inside it. notarytool can
+    # finish without error for a rejected upload, so check the status.
+    xcrun notarytool submit "$dmg" --keychain-profile "$FLOCKBOT_NOTARY_PROFILE" \
       --wait --output-format json > "$out/notarization.json"
     status="$(plutil -extract status raw -o - "$out/notarization.json")"
     [[ "$status" == "Accepted" ]] ||
       fail "Notarization finished as $status. See xcrun notarytool log with the id in $out/notarization.json."
-    # Staple the ticket so the app opens without a network check, then zip it again.
-    xcrun stapler staple "$app"
-    spctl --assess --type execute -vv "$app"
-    rm "$zip"
-    archive
+    # The ticket goes on the disk image, so it opens without a network check.
+    # A copy dragged out of it confirms its own ticket online on first open,
+    # and Sparkle's updates skip that check because they carry no quarantine.
+    xcrun stapler staple "$dmg"
+    spctl --assess --type open --context context:primary-signature -vv "$dmg"
   fi
 
-  # generate_appcast adds the new zip to the published appcast and keeps its
-  # earlier entries. Starting a fresh appcast would drop those entries, so that
+  # generate_appcast adds the new disk image to the published appcast and
+  # keeps its earlier entries. Starting a fresh appcast would drop those entries, so that
   # only happens when the feed's release doesn't exist yet.
   if gh release view "$feed_tag" --repo "$repo" > /dev/null 2> "$out/feed.err"; then
     if feed_has appcast.xml; then
@@ -133,7 +143,7 @@ else
     --download-url-prefix "https://github.com/$repo/releases/download/$tag/" \
     --link "https://github.com/$repo" "$out"
 fi
-cp "$zip" "$out/Flockbot.zip"
+cp "$dmg" "$out/Flockbot.dmg"
 
 if $dry_run; then
   echo "Dry run of $version (build $build): wrote $out. Nothing was uploaded."
@@ -162,15 +172,32 @@ rm "$out/feed.err"
 # is a draft until all of it is uploaded, and it keeps the appcast too, so a
 # release that stops before the feed is updated can be finished.
 if ! $resume; then
-  gh release create "$tag" "$zip" "$out/appcast.xml" --repo "$repo" --draft \
+  gh release create "$tag" "$dmg" "$out/appcast.xml" --repo "$repo" --draft \
     --target "$(git -C "$root" rev-parse HEAD)" --title "Flockbot for Mac $version" \
     --notes "$notes" --latest=false
   gh release edit "$tag" --repo "$repo" --draft=false --latest=false
 fi
+
+# The feed's release doubles as the download page the README links to, so
+# its notes name the version it currently serves.
+download="https://github.com/$repo/releases/download/$feed_tag/Flockbot.dmg"
+page="**[Download Flockbot for Mac]($download)**, version $version, for macOS 13 or later.
+
+1. Open \`Flockbot.dmg\`.
+2. Drag Flockbot into the Applications folder.
+3. Open Flockbot from Applications and sign in to your parish's Flocknote.
+
+Flockbot updates itself after that. See [what's new in $version](https://github.com/$repo/releases/tag/$tag).
+
+\`appcast.xml\` is the update feed installed copies read; there's no need to download it."
 if ! gh release view "$feed_tag" --repo "$repo" > /dev/null 2>&1; then
   gh release create "$feed_tag" --repo "$repo" --target "$(git -C "$root" rev-parse HEAD)" \
-    --title "Flockbot for Mac" --latest=false \
-    --notes "Download Flockbot.zip to install Flockbot for Mac. Installed copies update themselves from appcast.xml."
+    --title "Flockbot for Mac" --latest=false --notes "$page"
 fi
-gh release upload "$feed_tag" "$out/appcast.xml" "$out/Flockbot.zip" --repo "$repo" --clobber
+gh release upload "$feed_tag" "$out/appcast.xml" "$out/Flockbot.dmg" --repo "$repo" --clobber
+gh release edit "$feed_tag" --repo "$repo" --notes "$page" > /dev/null
+# Releases up to 0.3.1 offered a zip; leaving it would hand out an old copy.
+if feed_has Flockbot.zip; then
+  gh release delete-asset "$feed_tag" Flockbot.zip --repo "$repo" --yes
+fi
 echo "Released Flockbot for Mac $version."

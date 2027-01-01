@@ -777,8 +777,10 @@ opens a Changesets release PR that sets the version and changelog. Merging that
 PR publishes nothing. From the merged commit, `adapters/macos/release.sh` and
 `adapters/windows/release.sh` sign the apps, publish them as GitHub releases
 with that version's changelog section, and update the feeds installed copies
-check. Each script's header lists what it needs, and `--dry-run` builds the
-packages without uploading.
+check. The Mac app ships as one notarized disk image that serves new installs
+and Sparkle updates, and its feed's release is the download page the
+[README](../../README.md#download) links to. Each script's header lists what it
+needs, and `--dry-run` builds the packages without uploading.
 
 ## Sign-in and session storage
 
