@@ -1,5 +1,11 @@
 # @askmyparish/flockbot-mcp
 
+## 0.3.2
+
+### Patch Changes
+
+- 87cdc40: Flockbot for Mac now downloads as a disk image: open it and drag Flockbot into the Applications folder. Installed copies keep updating themselves as before.
+
 ## 0.3.1
 
 ### Patch Changes
