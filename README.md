@@ -15,6 +15,20 @@ Mac (`adapters/macos`) and Windows (`adapters/windows`), which sign staff in on
 their own computer and connect it to Claude, ChatGPT, Amp, Cursor, Zed and
 VS Code.
 
+## Download
+
+**[Download Flockbot for Mac](https://github.com/askmyparish/flockbot/releases/download/mac-appcast/Flockbot.dmg)**
+for macOS 13 or later. Open `Flockbot.dmg`, drag Flockbot into the
+Applications folder, then open it and sign in to your parish's Flocknote.
+Flockbot updates itself after that.
+
+The link always serves the newest version. The
+[Flockbot for Mac download page](https://github.com/askmyparish/flockbot/releases/tag/mac-appcast)
+says which version that is, and each version's changes are in its
+[release](https://github.com/askmyparish/flockbot/releases) and in the
+[changelog](./adapters/mcp/CHANGELOG.md). Flockbot for Windows isn't released
+yet.
+
 ## TypeScript development
 
 You'll need Node.js 22.19+ and npm.
