@@ -26,8 +26,15 @@ The link always serves the newest version. The
 [Flockbot for Mac download page](https://github.com/askmyparish/flockbot/releases/tag/mac-appcast)
 says which version that is, and each version's changes are in its
 [release](https://github.com/askmyparish/flockbot/releases) and in the
-[changelog](./adapters/mcp/CHANGELOG.md). Flockbot for Windows isn't released
-yet.
+[changelog](./adapters/mcp/CHANGELOG.md).
+
+**[Download Flockbot for Windows](https://github.com/askmyparish/flockbot/releases/download/windows-feed/Flockbot-win-x64-Setup.exe)**
+for Windows 10 or later, or the
+[Windows on Arm version](https://github.com/askmyparish/flockbot/releases/download/windows-feed/Flockbot-win-arm64-Setup.exe).
+Run the setup program, then sign in to your parish's Flocknote. Flockbot
+updates itself after that. These links also always serve the newest version,
+listed on the
+[Flockbot for Windows download page](https://github.com/askmyparish/flockbot/releases/tag/windows-feed).
 
 ## TypeScript development
 
