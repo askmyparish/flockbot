@@ -93,16 +93,7 @@ if $resume; then
 else
   "$package/build.sh" > /dev/null
   build="$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$app/Contents/Info.plist")"
-
-  # One disk image serves new installs and Sparkle updates alike. It holds the
-  # app and a link to Applications, so people install by dragging one onto
-  # the other, and it carries no license agreement, which would stop Sparkle
-  # from mounting it.
-  staging="$(mktemp -d)"
-  ditto "$app" "$staging/Flockbot.app"
-  ln -s /Applications "$staging/Applications"
-  hdiutil create -quiet -volname Flockbot -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg"
-  rm -rf "$staging"
+  "$package/dmg.sh" "$app" "$dmg"
 
   if ! $dry_run; then
     codesign --sign "$FLOCKBOT_SIGN_IDENTITY" --timestamp "$dmg"
