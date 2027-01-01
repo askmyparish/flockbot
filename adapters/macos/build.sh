@@ -45,6 +45,12 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
+# The macOS 27 SDK declares SwiftUI's @State as a macro whose plugin the
+# Command Line Tools don't ship, so build against the 26.5 SDK when it's
+# installed. An SDKROOT set by the caller wins.
+if [[ -z "${SDKROOT:-}" ]] && sdk="$(xcrun --sdk macosx26.5 --show-sdk-path 2>/dev/null)"; then
+  export SDKROOT="$sdk"
+fi
 swift build --quiet -c release --package-path "$package"
 cp "$package/.build/release/Flockbot" "$app/Contents/MacOS/Flockbot"
 cp -R "$package/.build/release/Sparkle.framework" "$app/Contents/Frameworks/"
