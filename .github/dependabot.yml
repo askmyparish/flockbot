@@ -1,16 +1,22 @@
 version: 2
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: daily
 updates:
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
     groups:
-      github-actions:
+      github-actions-security:
+        applies-to: security-updates
         patterns: ['*']
   - package-ecosystem: npm
     directory: /
-    schedule:
-      interval: weekly
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
     groups:
-      development:
-        dependency-type: development
+      npm-security:
+        applies-to: security-updates
+        patterns: ['*']

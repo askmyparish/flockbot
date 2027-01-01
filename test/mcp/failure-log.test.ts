@@ -388,5 +388,6 @@ describe("bounded private failure log", () => {
     expect(saved).toHaveLength(40);
     expect(saved.map((r) => r?.operationId).sort()).toEqual(ids.sort());
     expect(new Set(ids).size).toBe(40);
-  });
+    // Four Node processes each launching PowerShell outlast the 5s default.
+  }, 30_000);
 });

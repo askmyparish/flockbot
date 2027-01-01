@@ -7,8 +7,11 @@ import {
   ftruncateSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
+  renameSync,
+  rmSync,
   writeSync,
   type Stats,
 } from "node:fs";
@@ -46,28 +49,124 @@ function regular(entry: Stats): void {
     throw new Error("Diagnostic storage unavailable");
 }
 
+// Mode bits don't make anything private on Windows, and verbose records can
+// hold member names and emails, so Windows folders get ACL checks instead.
+// The scripts call .NET directly, not cmdlets: autoloading a module can take
+// Windows PowerShell 10-20s on a fresh profile. They also avoid double quotes,
+// which Node's Windows argument quoting would mangle on the way to -Command.
+
 /**
- * Folders whose ACL this process has checked, by file identity, so a folder
- * replaced since then is checked again. Once a folder passes, only the user,
- * SYSTEM and Administrators can change its ACL or add to it, and files made
- * in it inherit it, so each save needn't start PowerShell again.
+ * Runs a Windows PowerShell script against one path, which reaches it only
+ * over stdin, never through its command line. PowerShell's errors, such as
+ * which entry failed and why, go to the connector's own stderr, which
+ * assistants keep as its log.
+ */
+function windowsAcl(path: string, body: string[]): Promise<boolean> {
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
+    "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
+    "$sid=$me.User",
+    ...body,
+  ].join("; ");
+  const powerShell = windowsPowerShell(process.env);
+  return new Promise((resolve) => {
+    const child = spawn(
+      powerShell.command,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+      {
+        env: powerShell.env,
+        stdio: ["pipe", "ignore", "inherit"],
+        windowsHide: true,
+        timeout: 15_000,
+      },
+    );
+    child.stdin.on("error", () => undefined);
+    child.on("error", () => resolve(false));
+    child.on("close", (status) => resolve(status === 0));
+    child.stdin.end(Buffer.from(path).toString("base64"));
+  });
+}
+
+const protect = [
+  "$acl=[Security.AccessControl.DirectorySecurity]::new()",
+  "$acl.SetOwner($sid)",
+  "$acl.SetAccessRuleProtection($true,$false)",
+  "$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))",
+  "[IO.Directory]::SetAccessControl($p,$acl)",
+];
+
+/**
+ * Checks that the folder and everything in it is owned by and allows no one
+ * but the current OS user, SYSTEM and Administrators, and that none of it is
+ * a link. SYSTEM and Administrators can reach every user's files anyway, an
+ * elevated token makes Administrators the owner of the files it creates, and
+ * AppData folders grant both by default. Another process's SQLite journal can
+ * vanish mid-check; the folder itself cannot.
+ */
+const verify = [
+  "$trusted=@($sid.Value,$me.Owner.Value,'S-1-5-18','S-1-5-32-544')",
+  "$paths=@($p)+@([IO.Directory]::GetFileSystemEntries($p))",
+  "foreach($path in $paths){",
+  // One element: a "; " between try{} and catch{} is a parse error.
+  "try{$attr=[IO.File]::GetAttributes($path); if($attr -band [IO.FileAttributes]::Directory){$acl=[IO.Directory]::GetAccessControl($path)}else{$acl=[IO.File]::GetAccessControl($path)}} catch{if($path -eq $p -or [IO.File]::Exists($path) -or [IO.Directory]::Exists($path)){throw}; continue}",
+  "if($attr -band [IO.FileAttributes]::ReparsePoint){throw ($path+' is a link')}",
+  "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
+  "if($trusted -notcontains $owner){throw ($path+' is owned by '+$owner)}",
+  "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
+  "if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value){throw ($path+' allows '+$rule.IdentityReference.Value)}",
+  "}",
+  "}",
+];
+
+/**
+ * Folders whose ACL this process has set or checked, by file identity, so a
+ * folder replaced since then is checked again. Once a folder passes, only the
+ * user, SYSTEM and Administrators can change its ACL or add to it, and files
+ * made in it inherit it, so each save needn't start PowerShell again.
  */
 const privateFolders = new Set<string>();
+
+function identity(entry: Stats): string {
+  return `${entry.dev}:${entry.ino}`;
+}
+
+/**
+ * Protect a new Windows folder under a staging name, then move it into place,
+ * so no process ever sees it with inherited ACLs. A process that loses the
+ * race verifies the winner's folder instead.
+ */
+async function createWindowsDirectory(directory: string): Promise<void> {
+  const staging = mkdtempSync(`${directory}-`);
+  try {
+    if (!(await windowsAcl(staging, protect)))
+      throw new Error("Diagnostic storage unavailable");
+    try {
+      renameSync(staging, directory);
+      privateFolders.add(identity(lstatSync(directory)));
+    } catch (error) {
+      if (!info(directory)) throw error;
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
 
 async function prepare(directory: string): Promise<void> {
   const root = parse(directory).root;
   let current = root;
-  let created = false;
   for (const part of directory.slice(root.length).split(sep)) {
     current = join(current, part);
     let entry = info(current);
     if (!entry) {
-      try {
-        mkdirSync(current, { mode: 0o700 });
-        created = current === directory;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
+      if (current === directory && process.platform === "win32")
+        await createWindowsDirectory(directory);
+      else
+        try {
+          mkdirSync(current, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
       entry = lstatSync(current);
     }
     if (!entry.isDirectory() || entry.isSymbolicLink())
@@ -84,75 +183,13 @@ async function prepare(directory: string): Promise<void> {
     const entry = info(join(directory, name));
     if (entry) regular(entry);
   }
-  // Mode bits don't make anything private on Windows, and verbose records can
-  // hold member names and emails, so check the folder's ACL there instead.
+  // Starting PowerShell is slow, so each process checks a folder's ACL once;
+  // the cheap link, mode, and descriptor checks run on every access.
   if (process.platform !== "win32") return;
-  const identity = `${folder.dev}:${folder.ino}`;
-  if (privateFolders.has(identity)) return;
-  if (!(await privateOnWindows(directory, created)))
+  if (privateFolders.has(identity(folder))) return;
+  if (!(await windowsAcl(directory, verify)))
     throw new Error("Diagnostic storage unavailable");
-  privateFolders.add(identity);
-}
-
-/**
- * Gives a folder this connector just created an ACL for only the current OS
- * user, then checks that the folder and everything in it is owned by and
- * allows no one but that user, SYSTEM and Administrators, and that none of it
- * is a link. SYSTEM and Administrators can reach every user's files anyway,
- * Windows makes Administrators the owner of files an administrator creates,
- * and AppData folders grant both by default. The path reaches PowerShell only
- * over stdin, never through its command line.
- */
-function privateOnWindows(
-  directory: string,
-  created: boolean,
-): Promise<boolean> {
-  const script = [
-    "$ErrorActionPreference='Stop'",
-    "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
-    "$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User",
-    "$trusted=@($sid.Value,'S-1-5-18','S-1-5-32-544')",
-    ...(created
-      ? [
-          "$acl=New-Object Security.AccessControl.DirectorySecurity",
-          "$acl.SetOwner($sid)",
-          "$acl.SetAccessRuleProtection($true,$false)",
-          "$rule=New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow')",
-          "$acl.AddAccessRule($rule)",
-          "Set-Acl -LiteralPath $p -AclObject $acl",
-        ]
-      : []),
-    "$paths=@($p)+@(Get-ChildItem -LiteralPath $p -Force | ForEach-Object {$_.FullName})",
-    "foreach($path in $paths){",
-    "$item=Get-Item -LiteralPath $path -Force",
-    "if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw ($path+' is a link')}",
-    "$acl=Get-Acl -LiteralPath $path",
-    "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
-    "if($trusted -notcontains $owner){throw ($path+' is owned by '+$owner)}",
-    "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
-    "if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value){throw ($path+' allows '+$rule.IdentityReference.Value)}",
-    "}",
-    "}",
-  ].join("; ");
-  const powerShell = windowsPowerShell(process.env);
-  return new Promise((resolve) => {
-    const child = spawn(
-      powerShell.command,
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-      {
-        env: powerShell.env,
-        // PowerShell's errors, such as which entry failed and why, go to the
-        // connector's own stderr, which assistants keep as its log.
-        stdio: ["pipe", "ignore", "inherit"],
-        windowsHide: true,
-        timeout: 15_000,
-      },
-    );
-    child.stdin.on("error", () => undefined);
-    child.on("error", () => resolve(false));
-    child.on("close", (status) => resolve(status === 0));
-    child.stdin.end(Buffer.from(directory).toString("base64"));
-  });
+  privateFolders.add(identity(folder));
 }
 
 /** Open without following links, then validate the actual descriptor before I/O. */
