@@ -1,5 +1,11 @@
 # @askmyparish/flockbot-mcp
 
+## 0.3.1
+
+### Patch Changes
+
+- 44e4a55: The Mac app's About window now says Flockbot is by Ask My Parish, links to its source code on GitHub, and names Phad Digital Marketing, Ltd as its publisher.
+
 ## 0.3.0
 
 ### Minor Changes
