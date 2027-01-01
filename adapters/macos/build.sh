@@ -47,9 +47,16 @@ iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
 # The macOS 27 SDK declares SwiftUI's @State as a macro whose plugin the
 # Command Line Tools don't ship, so build against the 26.5 SDK when it's
-# installed. An SDKROOT set by the caller wins.
-if [[ -z "${SDKROOT:-}" ]] && sdk="$(xcrun --sdk macosx26.5 --show-sdk-path 2>/dev/null)"; then
-  export SDKROOT="$sdk"
+# installed. An SDKROOT set by the caller wins. Without either, the Command
+# Line Tools would fail on a macOS 27 SDK with a confusing macro error.
+if [[ -z "${SDKROOT:-}" ]]; then
+  if sdk="$(xcrun --sdk macosx26.5 --show-sdk-path 2>/dev/null)"; then
+    export SDKROOT="$sdk"
+  elif [[ "$(xcode-select -p)" == */CommandLineTools ]] &&
+    (($(xcrun --sdk macosx --show-sdk-version | cut -d. -f1) >= 27)); then
+    echo "The Command Line Tools can't build SwiftUI against the macOS 27 SDK. Install Xcode, or the macOS 26.5 SDK, or set SDKROOT to an older SDK." >&2
+    exit 1
+  fi
 fi
 swift build --quiet -c release --package-path "$package"
 cp "$package/.build/release/Flockbot" "$app/Contents/MacOS/Flockbot"
