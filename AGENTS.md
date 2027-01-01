@@ -1,7 +1,8 @@
 # Repository guidance
 
-Flockbot is a reusable Flocknote integration. Read `README.md` for setup and
-supported behavior, and `CONTEXT.md` for domain terminology.
+Flockbot is a reusable Flocknote integration. Read `README.md` for what the apps
+do, `DEVELOPERS.md` for setup and supported client behavior, and `CONTEXT.md`
+for domain terminology.
 
 ## Architecture
 
@@ -11,7 +12,7 @@ credentials, and session state belong in deployment configuration, not source co
 
 ## Tests
 
-Use the setup and test commands documented in `README.md`. The TypeScript
+Use the setup and test commands documented in `DEVELOPERS.md`. The TypeScript
 setup uses `bin/setup`, and the suite runs with `bin/test` (or `npm test`).
 `npm run check` runs all TypeScript checks and the built-package import.
 
