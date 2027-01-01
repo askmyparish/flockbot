@@ -1,0 +1,9 @@
+# @askmyparish/flockbot-mcp
+
+## 0.3.0
+
+### Minor Changes
+
+- 1e02a48: Flockbot is now an app for Mac and Windows. Sign in to your parish's Flocknote once in the app, then connect Claude Desktop, Claude Code or ChatGPT (Codex) with a click. Your sign-in stays on your computer, in the Mac Keychain or the Windows Credential Manager, and your password is never saved. The apps update themselves, and your assistant tells you when an update is ready.
+- e46fce7: Flockbot can now connect Amp, Cursor, Zed and VS Code with a click, the same way it connects Claude and ChatGPT. Look under More assistants, where less common assistants now live. Amp uses Flockbot in threads that run on your own computer, not in Amp's cloud machines. Cursor needs to be quit and reopened after connecting.
+- 049e134: Assistants can now find Flockbot's status check more easily when you ask which parish it's connected to, and the check now also reports which version of Flockbot is running.

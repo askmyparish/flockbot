@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   closeSync,
   constants,
@@ -18,7 +19,7 @@ import { join, parse, resolve, sep } from "node:path";
 import { safeLogRecord } from "./diagnostics.js";
 import { ProcessLock } from "./process-lock.js";
 import { connectionProfileDirectory } from "./profile.js";
-import { runCommand } from "./dpapi.js";
+import { windowsPowerShell } from "./windows-powershell.js";
 
 const FILE_BYTES = 1024 * 1024;
 const RECORD_BYTES = 16 * 1024;
@@ -48,29 +49,43 @@ function regular(entry: Stats): void {
     throw new Error("Diagnostic storage unavailable");
 }
 
-// Node mode bits do not establish Windows privacy, so Windows paths go through
-// PowerShell ACL checks. The path goes only over private stdin; never through a
-// shell interpolation.
-async function windowsAcl(path: string, body: string[]): Promise<boolean> {
+// Mode bits don't make anything private on Windows, and verbose records can
+// hold member names and emails, so Windows folders get ACL checks instead.
+// The scripts call .NET directly, not cmdlets: autoloading a module can take
+// Windows PowerShell 10-20s on a fresh profile. They also avoid double quotes,
+// which Node's Windows argument quoting would mangle on the way to -Command.
+
+/**
+ * Runs a Windows PowerShell script against one path, which reaches it only
+ * over stdin, never through its command line. PowerShell's errors, such as
+ * which entry failed and why, go to the connector's own stderr, which
+ * assistants keep as its log.
+ */
+function windowsAcl(path: string, body: string[]): Promise<boolean> {
   const script = [
-    // Only .NET calls, no cmdlets: autoloading a module can take PowerShell
-    // 10-20s on a fresh profile, and a parent pwsh 7's PSModulePath can stop
-    // 5.1 loading its own modules at all.
     "$ErrorActionPreference='Stop'",
     "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))",
     "$me=[Security.Principal.WindowsIdentity]::GetCurrent()",
     "$sid=$me.User",
-    // An elevated administrator's new files belong to the token's default
-    // owner (Administrators), which that user already controls.
-    "$owners=@($sid.Value,$me.Owner.Value)",
     ...body,
   ].join("; ");
-  const result = await runCommand(
-    `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
-    ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
-    Buffer.from(path).toString("base64"),
-  );
-  return result.status === 0;
+  const powerShell = windowsPowerShell(process.env);
+  return new Promise((resolve) => {
+    const child = spawn(
+      powerShell.command,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+      {
+        env: powerShell.env,
+        stdio: ["pipe", "ignore", "inherit"],
+        windowsHide: true,
+        timeout: 15_000,
+      },
+    );
+    child.stdin.on("error", () => undefined);
+    child.on("error", () => resolve(false));
+    child.on("close", (status) => resolve(status === 0));
+    child.stdin.end(Buffer.from(path).toString("base64"));
+  });
 }
 
 const protect = [
@@ -81,28 +96,45 @@ const protect = [
   "[IO.Directory]::SetAccessControl($p,$acl)",
 ];
 
-// Refuse ACLs granting anyone other than this OS user access. Another
-// process's SQLite journal can vanish mid-check; the directory itself cannot.
+/**
+ * Checks that the folder and everything in it is owned by and allows no one
+ * but the current OS user, SYSTEM and Administrators, and that none of it is
+ * a link. SYSTEM and Administrators can reach every user's files anyway, an
+ * elevated token makes Administrators the owner of the files it creates, and
+ * AppData folders grant both by default. Another process's SQLite journal can
+ * vanish mid-check; the folder itself cannot.
+ */
 const verify = [
+  "$trusted=@($sid.Value,$me.Owner.Value,'S-1-5-18','S-1-5-32-544')",
   "$paths=@($p)+@([IO.Directory]::GetFileSystemEntries($p))",
   "foreach($path in $paths){",
   // One element: a "; " between try{} and catch{} is a parse error.
-  "try{$attr=[IO.File]::GetAttributes($path); if($attr -band [IO.FileAttributes]::Directory){$acl=[IO.Directory]::GetAccessControl($path)}else{$acl=[IO.File]::GetAccessControl($path)}} catch{if($path -eq $p -or [IO.File]::Exists($path) -or [IO.Directory]::Exists($path)){exit 1}; continue}",
-  "if($attr -band [IO.FileAttributes]::ReparsePoint){exit 1}",
-  "if($owners -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value){exit 1}",
+  "try{$attr=[IO.File]::GetAttributes($path); if($attr -band [IO.FileAttributes]::Directory){$acl=[IO.Directory]::GetAccessControl($path)}else{$acl=[IO.File]::GetAccessControl($path)}} catch{if($path -eq $p -or [IO.File]::Exists($path) -or [IO.Directory]::Exists($path)){throw}; continue}",
+  "if($attr -band [IO.FileAttributes]::ReparsePoint){throw ($path+' is a link')}",
+  "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
+  "if($trusted -notcontains $owner){throw ($path+' is owned by '+$owner)}",
   "foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){",
-  "if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -ne $sid.Value){exit 1}",
+  "if($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value){throw ($path+' allows '+$rule.IdentityReference.Value)}",
   "}",
   "}",
 ];
 
-/** Windows directories this process created or already verified. */
-const privateDirectories = new Set<string>();
+/**
+ * Folders whose ACL this process has set or checked, by file identity, so a
+ * folder replaced since then is checked again. Once a folder passes, only the
+ * user, SYSTEM and Administrators can change its ACL or add to it, and files
+ * made in it inherit it, so each save needn't start PowerShell again.
+ */
+const privateFolders = new Set<string>();
+
+function identity(entry: Stats): string {
+  return `${entry.dev}:${entry.ino}`;
+}
 
 /**
- * Protect a new Windows directory under a staging name, then move it into
- * place, so no process ever sees it with inherited ACLs. A process that loses
- * the race verifies the winner's directory instead.
+ * Protect a new Windows folder under a staging name, then move it into place,
+ * so no process ever sees it with inherited ACLs. A process that loses the
+ * race verifies the winner's folder instead.
  */
 async function createWindowsDirectory(directory: string): Promise<void> {
   const staging = mkdtempSync(`${directory}-`);
@@ -111,7 +143,7 @@ async function createWindowsDirectory(directory: string): Promise<void> {
       throw new Error("Diagnostic storage unavailable");
     try {
       renameSync(staging, directory);
-      privateDirectories.add(directory);
+      privateFolders.add(identity(lstatSync(directory)));
     } catch (error) {
       if (!info(directory)) throw error;
     }
@@ -140,7 +172,8 @@ async function prepare(directory: string): Promise<void> {
     if (!entry.isDirectory() || entry.isSymbolicLink())
       throw new Error("Diagnostic storage unavailable");
   }
-  privateEntry(lstatSync(directory));
+  const folder = lstatSync(directory);
+  privateEntry(folder);
   for (const name of [
     ...names,
     "writer.sqlite-journal",
@@ -150,13 +183,13 @@ async function prepare(directory: string): Promise<void> {
     const entry = info(join(directory, name));
     if (entry) regular(entry);
   }
-  // Launching PowerShell is slow, so each process checks ACLs once per
-  // directory; the cheap link, mode, and descriptor checks run on every access.
-  if (process.platform === "win32" && !privateDirectories.has(directory)) {
-    if (!(await windowsAcl(directory, verify)))
-      throw new Error("Diagnostic storage unavailable");
-    privateDirectories.add(directory);
-  }
+  // Starting PowerShell is slow, so each process checks a folder's ACL once;
+  // the cheap link, mode, and descriptor checks run on every access.
+  if (process.platform !== "win32") return;
+  if (privateFolders.has(identity(folder))) return;
+  if (!(await windowsAcl(directory, verify)))
+    throw new Error("Diagnostic storage unavailable");
+  privateFolders.add(identity(folder));
 }
 
 /** Open without following links, then validate the actual descriptor before I/O. */
@@ -234,12 +267,24 @@ function write(fd: number, text: string, append = false): void {
 export class FailureLog {
   readonly #directory: string;
   readonly #now: () => number;
+  readonly #lockWaitMs: number;
 
-  constructor(options: { directory?: string; now?: () => number } = {}) {
+  constructor(
+    options: {
+      directory?: string;
+      now?: () => number;
+      /**
+       * How long to wait for another process's write before giving up.
+       * A diagnostic is never worth holding up a tool call, so it's short.
+       */
+      lockWaitMs?: number;
+    } = {},
+  ) {
     this.#directory = resolve(
       options.directory ?? join(connectionProfileDirectory(), "diagnostics-v2"),
     );
     this.#now = options.now ?? Date.now;
+    this.#lockWaitMs = options.lockWaitMs ?? 1000;
   }
 
   async save(value: unknown, signal?: AbortSignal): Promise<boolean> {
@@ -282,7 +327,10 @@ export class FailureLog {
     }
     return new ProcessLock(lockPath).runExclusive(
       "diagnostics",
-      AbortSignal.any([AbortSignal.timeout(1000), ...(signal ? [signal] : [])]),
+      AbortSignal.any([
+        AbortSignal.timeout(this.#lockWaitMs),
+        ...(signal ? [signal] : []),
+      ]),
       async () => {
         signal?.throwIfAborted();
         const current = file(join(this.#directory, names[0]));
