@@ -73,6 +73,15 @@ jobs:
         run: adapters/macos/build.sh
       - name: Verify signatures
         run: codesign --verify --deep --strict adapters/macos/build/Flockbot.app
+      - name: Pack and mount the disk image
+        run: |
+          dmg="$RUNNER_TEMP/Flockbot.dmg"
+          mount="$RUNNER_TEMP/Flockbot"
+          adapters/macos/dmg.sh adapters/macos/build/Flockbot.app "$dmg"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach -quiet "$mount"' EXIT
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --deep --strict "$mount/Flockbot.app"
       - name: Run the bundled connector under the hardened runtime
         run: adapters/macos/build/Flockbot.app/Contents/MacOS/flockbot-mcp status
       - name: Serve MCP over stdio from the bundled connector

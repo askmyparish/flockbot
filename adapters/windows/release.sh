@@ -213,11 +213,22 @@ if ! $resume; then
     --latest=false
   gh release edit "$tag" --repo "$repo" --draft=false --latest=false
 fi
+# The feed's release doubles as the download page the README links to, so
+# its notes name the version it currently serves.
+download="https://github.com/$repo/releases/download/$feed_tag"
+page="**[Download Flockbot for Windows]($download/Flockbot-win-x64-Setup.exe)**, version $version, for Windows 11, or the [Windows on Arm version]($download/Flockbot-win-arm64-Setup.exe).
+
+1. Run the setup program.
+2. Sign in to your parish's Flocknote.
+
+Flockbot updates itself after that. See [what's new in $version](https://github.com/$repo/releases/tag/$tag).
+
+The other files are the update feed installed copies read; there's no need to download them."
 if ! gh release view "$feed_tag" --repo "$repo" > /dev/null 2>&1; then
   gh release create "$feed_tag" --repo "$repo" --target "$head" \
-    --title "Flockbot for Windows" --latest=false \
-    --notes "Download Flockbot-win-x64-Setup.exe to install Flockbot for Windows, or Flockbot-win-arm64-Setup.exe on a Windows on Arm computer. Installed copies update themselves from this release."
+    --title "Flockbot for Windows" --latest=false --notes "$page"
 fi
 gh release upload "$feed_tag" "${packages[@]}" --repo "$repo" --clobber
 gh release upload "$feed_tag" "${feeds[@]}" "${setups[@]}" --repo "$repo" --clobber
+gh release edit "$feed_tag" --repo "$repo" --notes "$page" > /dev/null
 echo "Released Flockbot for Windows $version."
