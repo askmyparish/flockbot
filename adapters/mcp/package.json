@@ -1,6 +1,6 @@
 {
   "name": "@askmyparish/flockbot-mcp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Local Flocknote MCP connector with sign-in on this computer",
   "license": "MIT",
