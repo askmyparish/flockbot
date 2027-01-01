@@ -13,7 +13,7 @@ a later authorized run; it doesn't deploy an integration or contact Flocknote.
 
 ## Build the private candidate
 
-From the repository root on Node.js 22.13+:
+From the repository root on Node.js 22.19+:
 
 ```sh
 bin/setup
