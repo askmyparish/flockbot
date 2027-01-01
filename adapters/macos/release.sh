@@ -172,7 +172,7 @@ fi
 # The feed's release doubles as the download page the README links to, so
 # its notes name the version it currently serves.
 download="https://github.com/$repo/releases/download/$feed_tag/Flockbot.dmg"
-page="**[Download Flockbot for Mac]($download)**, version $version, for macOS 13 or later.
+page="**[Download Flockbot for Mac]($download)**, version $version, for macOS 13 or later on a Mac with Apple silicon.
 
 1. Open \`Flockbot.dmg\`.
 2. Drag Flockbot into the Applications folder.
