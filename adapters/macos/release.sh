@@ -112,12 +112,21 @@ else
     spctl --assess --type open --context context:primary-signature -vv "$dmg"
   fi
 
+  key=()
+  if [[ -n "${SPARKLE_ED_KEY_FILE:-}" ]]; then key=(--ed-key-file "$SPARKLE_ED_KEY_FILE"); fi
+  sparkle="$package/.build/artifacts/sparkle/Sparkle/bin"
+
   # generate_appcast adds the new disk image to the published appcast and
   # keeps its earlier entries. Starting a fresh appcast would drop those entries, so that
   # only happens when the feed's release doesn't exist yet.
   if gh release view "$feed_tag" --repo "$repo" > /dev/null 2> "$out/feed.err"; then
     if feed_has appcast.xml; then
       gh release download "$feed_tag" --repo "$repo" --pattern appcast.xml --dir "$out"
+      # generate_appcast signs the whole feed again, earlier entries included,
+      # without checking them. Anyone who can upload to the feed's release can
+      # change those entries, so only a feed this key signed is carried over.
+      "$sparkle/sign_update" --verify ${key[@]+"${key[@]}"} "$out/appcast.xml" ||
+        fail "The published appcast.xml isn't signed by this Sparkle key, so it was changed after its release. Compare it with the appcast.xml on the newest mac-v release before publishing."
     else
       echo "The feed has no appcast.xml, as after an interrupted upload; starting one."
     fi
@@ -129,9 +138,7 @@ else
   fi
   rm "$out/feed.err"
 
-  key=()
-  if [[ -n "${SPARKLE_ED_KEY_FILE:-}" ]]; then key=(--ed-key-file "$SPARKLE_ED_KEY_FILE"); fi
-  "$package/.build/artifacts/sparkle/Sparkle/bin/generate_appcast" ${key[@]+"${key[@]}"} \
+  "$sparkle/generate_appcast" ${key[@]+"${key[@]}"} \
     --download-url-prefix "https://github.com/$repo/releases/download/$tag/" \
     --link "https://github.com/$repo" "$out"
 fi
