@@ -45,11 +45,11 @@ After the operator approves this separate platform stage, extract the candidate:
 tar -xzf "$candidate_dir/askmyparish-flockbot-zapier-2.0.0.tgz" -C "$candidate_dir"
 cd "$candidate_dir/package"
 npm install --omit=dev --ignore-scripts
-npm exec --yes --package=zapier-platform-cli@19.3.0 -- zapier-platform build
+npm exec --yes --package=zapier-platform-cli@19.4.0 -- zapier-platform build
 ```
 
 Review and retain the new staging lockfile: the development tarball doesn't
-carry the repository workspace lock. Confirm Node 22, SDK 19.3.0, the `.cjs` main
+carry the repository workspace lock. Confirm Node 22, SDK 19.4.0, the `.cjs` main
 inside this ESM package, dependency inclusion, generated schema and private write
 block all work in the real CLI. Its documented output is `build/build.zip` plus
 `build/source.zip`. A CLI build may contact platform services; it isn't labeled
@@ -59,9 +59,9 @@ Only after separate deployment authorization, use the CLI's secure login prompt
 and register a new private integration in that staging directory:
 
 ```sh
-npm exec --yes --package=zapier-platform-cli@19.3.0 -- zapier-platform login
-npm exec --yes --package=zapier-platform-cli@19.3.0 -- zapier-platform register "Flockbot verification candidate" --audience private
-npm exec --yes --package=zapier-platform-cli@19.3.0 -- zapier-platform upload
+npm exec --yes --package=zapier-platform-cli@19.4.0 -- zapier-platform login
+npm exec --yes --package=zapier-platform-cli@19.4.0 -- zapier-platform register "Flockbot verification candidate" --audience private
+npm exec --yes --package=zapier-platform-cli@19.4.0 -- zapier-platform upload
 ```
 
 Review the linked integration before upload. Keep the generated `.zapierapprc`,

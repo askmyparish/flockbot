@@ -17,9 +17,7 @@ export interface MemberLatestEmailInput extends GroupSelector {
 }
 
 export type MemberEmailEngagement =
-  | "recorded_open"
-  | "reported_unopened"
-  | "unknown";
+  "recorded_open" | "reported_unopened" | "unknown";
 export type MemberLatestEmailReason =
   | LatestEmailSelectionReason
   | "unsupported_member_query"

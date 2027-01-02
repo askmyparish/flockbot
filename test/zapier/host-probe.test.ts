@@ -285,7 +285,7 @@ it("builds a loadable read-only package with the native lock schema", async () =
     ).toMatchObject({
       private: true,
       version: app.version,
-      dependencies: { "zapier-platform-core": "19.3.0" },
+      dependencies: { "zapier-platform-core": "19.4.0" },
     });
     expect(app.flags.skipHttpPatch).toBe(true);
     expect(Object.keys(app.creates).sort()).toEqual([

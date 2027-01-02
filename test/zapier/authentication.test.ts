@@ -505,7 +505,7 @@ describe("private Zapier session authentication", () => {
     const f = fixture();
     const app = {
       version: "0.0.0",
-      platformVersion: "19.3.0",
+      platformVersion: "19.4.0",
       authentication: f.authentication,
       flags: { skipHttpPatch: true },
     };

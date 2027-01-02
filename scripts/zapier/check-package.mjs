@@ -48,7 +48,7 @@ try {
     await readFile(join(packageRoot, "package.json"), "utf8"),
   );
   assert.equal(metadata.private, true);
-  assert.deepEqual(metadata.dependencies, { "zapier-platform-core": "19.3.0" });
+  assert.deepEqual(metadata.dependencies, { "zapier-platform-core": "19.4.0" });
   // Offline artifact test supplies the declared SDK dependency from npm ci.
   await symlink(
     resolve("node_modules"),
@@ -68,13 +68,13 @@ try {
        const resolved = import.meta.resolve(${JSON.stringify(metadata.name)});
        assert.equal(resolved, ${JSON.stringify(pathToFileURL(await realpath(join(packageRoot, metadata.main))).href)});
        const { default: app } = await import(resolved);
-       assert.equal(app.platformVersion, "19.3.0");
+       assert.equal(app.platformVersion, "19.4.0");
        assert.equal(app.createCandidateApp, undefined);`,
     ],
     { cwd: packageRoot, stdio: "pipe" },
   );
   assert.deepEqual(validateApp(app), []);
-  assert.equal(app.platformVersion, "19.3.0");
+  assert.equal(app.platformVersion, "19.4.0");
   assert.equal(app.flags.skipHttpPatch, true);
   assert.deepEqual(Object.keys(app.creates), ["add_member"]);
   assert.deepEqual(Object.keys(app.triggers), ["group_choices"]);
