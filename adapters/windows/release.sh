@@ -223,7 +223,9 @@ page="**[Download Flockbot for Windows]($download/Flockbot-win-x64-Setup.exe)**,
 
 Flockbot updates itself after that. See [what's new in $version](https://github.com/$repo/releases/tag/$tag).
 
-The other files are the update feed installed copies read; there's no need to download them."
+The other files are the update feed installed copies read; there's no need to download them.
+
+This page always has the newest version, and so does [flockbot.app](https://flockbot.app/)."
 if ! gh release view "$feed_tag" --repo "$repo" > /dev/null 2>&1; then
   gh release create "$feed_tag" --repo "$repo" --target "$head" \
     --title "Flockbot for Windows" --latest=false --notes "$page"

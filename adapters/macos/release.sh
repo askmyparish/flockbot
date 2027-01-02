@@ -182,7 +182,9 @@ page="**[Download Flockbot for Mac]($download)**, version $version, for macOS 13
 
 Flockbot updates itself after that. See [what's new in $version](https://github.com/$repo/releases/tag/$tag).
 
-\`appcast.xml\` is the update feed installed copies read; there's no need to download it."
+\`appcast.xml\` is the update feed installed copies read; there's no need to download it.
+
+This page always has the newest version, and so does [flockbot.app](https://flockbot.app/)."
 if ! gh release view "$feed_tag" --repo "$repo" > /dev/null 2>&1; then
   gh release create "$feed_tag" --repo "$repo" --target "$(git -C "$root" rev-parse HEAD)" \
     --title "Flockbot for Mac" --latest=false --notes "$page"
