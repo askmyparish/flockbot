@@ -107,10 +107,11 @@ sign-in from your computer.
 
 ## Support
 
-Report a problem or ask a question in
-[GitHub issues](https://github.com/askmyparish/flockbot/issues). On a Mac,
-**Help → Flockbot Support** opens the same page. Please leave member names and
-contact details out of issues.
+Email [support@flockbot.app](mailto:support@flockbot.app) with questions or
+problems, or report a bug in
+[GitHub issues](https://github.com/askmyparish/flockbot/issues). On a Mac, the
+**Help** menu offers both. GitHub issues are public, so please leave member
+names and contact details out of them.
 
 ## For developers
 
