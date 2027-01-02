@@ -24,11 +24,8 @@ static class Publisher
             var files = 0;
             foreach (var entry in archive.Entries)
             {
-                // Velopack installs every file under lib/<folder>/, Update.exe included.
-                var name = entry.FullName.Replace('\\', '/');
-                if (!name.StartsWith("lib/", StringComparison.Ordinal) || name.EndsWith('/')
-                    || entry.Name == "sq.version")
-                    continue;
+                if (Installs(entry.FullName) is not { } installs) return false;
+                if (!installs) continue;
                 // Numbered names keep the archive's paths out of the temp folder.
                 var file = Path.Combine(folder.FullName, $"{files++}{Path.GetExtension(entry.Name)}");
                 entry.ExtractToFile(file);
@@ -51,6 +48,23 @@ static class Publisher
                 // A leftover temp folder is harmless.
             }
         }
+    }
+
+    /// Whether a package entry is a file Velopack installs, which must then be
+    /// signed, or null when its name is one no package from vpk has. Velopack
+    /// installs every file under lib/&lt;folder&gt;/, Update.exe included, and
+    /// its updater may find that folder anywhere in a name. So a name with lib/
+    /// after its start or in other letter case, or with an empty, "." or ".."
+    /// part, refuses the whole package rather than going unchecked.
+    internal static bool? Installs(string entry)
+    {
+        var name = entry.Replace('\\', '/');
+        var folder = name.EndsWith('/');
+        var parts = (folder ? name[..^1] : name).Split('/');
+        if (parts.Any(part => part is "" or "." or ".." || part.Contains(':'))) return null;
+        if (!name.StartsWith("lib/", StringComparison.Ordinal))
+            return name.Contains("lib/", StringComparison.OrdinalIgnoreCase) ? null : false;
+        return !folder && parts[^1] != "sq.version";
     }
 
     /// The signer's subject when Windows trusts the file's signature, else null.
