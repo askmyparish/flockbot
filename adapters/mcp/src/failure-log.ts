@@ -131,7 +131,13 @@ const verify = [
  */
 const privateFolders = new Set<string>();
 
-function identity(entry: Stats): string {
+/**
+ * A folder's file identity. Windows file IDs are 64 bits, more than a plain
+ * number holds exactly, so two folders made close together could share a
+ * rounded ID and one would pass as already checked. BigInt keeps them exact.
+ */
+function identity(path: string): string {
+  const entry = lstatSync(path, { bigint: true });
   return `${entry.dev}:${entry.ino}`;
 }
 
@@ -147,7 +153,7 @@ async function createWindowsDirectory(directory: string): Promise<void> {
       throw new Error("Diagnostic storage unavailable");
     try {
       renameSync(staging, directory);
-      privateFolders.add(identity(lstatSync(directory)));
+      privateFolders.add(identity(directory));
     } catch (error) {
       if (!info(directory)) throw error;
     }
@@ -190,10 +196,11 @@ async function prepare(directory: string): Promise<void> {
   // Starting PowerShell is slow, so each process checks a folder's ACL once;
   // the cheap link, mode, and descriptor checks run on every access.
   if (process.platform !== "win32") return;
-  if (privateFolders.has(identity(folder))) return;
+  const id = identity(directory);
+  if (privateFolders.has(id)) return;
   if (!(await windowsAcl(directory, verify)))
     throw new Error("Diagnostic storage unavailable");
-  privateFolders.add(identity(folder));
+  privateFolders.add(id);
 }
 
 /** Open without following links, then validate the actual descriptor before I/O. */
