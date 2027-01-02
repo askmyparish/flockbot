@@ -1,5 +1,11 @@
 # @askmyparish/flockbot-mcp
 
+## 0.3.3
+
+### Patch Changes
+
+- 0954ea5: On Windows, Flockbot no longer occasionally fails to record a problem for troubleshooting when two assistants use it at the same moment.
+
 ## 0.3.2
 
 ### Patch Changes
