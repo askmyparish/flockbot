@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -321,18 +321,6 @@ async function main(): Promise<void> {
     factory: httpSessionFactory({
       storage: session,
       ...(openSignIn ? { openSignIn } : {}),
-      // Spike test hook: hand the page address to a local test script
-      // through an owner-only file instead of opening a browser.
-      ...(process.env.FLOCKBOT_SPIKE_SIGN_IN_URL_FILE
-        ? {
-            open: async (url: string) =>
-              writeFileSync(
-                process.env.FLOCKBOT_SPIKE_SIGN_IN_URL_FILE as string,
-                url,
-                { mode: 0o600 },
-              ),
-          }
-        : {}),
     }),
     coordinator: connectionLock(),
   });
