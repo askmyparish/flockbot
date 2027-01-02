@@ -3,7 +3,7 @@ name: TypeScript
 on:
   pull_request:
   push:
-    branches: [main, typescript-port]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
