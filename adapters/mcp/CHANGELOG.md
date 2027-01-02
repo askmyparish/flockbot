@@ -1,5 +1,13 @@
 # @askmyparish/flockbot-mcp
 
+## 0.3.4
+
+### Patch Changes
+
+- dd222ee: Opening the Mac download now shows what to do next: drag Flockbot into the Applications folder, then open it from there.
+- dd222ee: On a Mac, the Help menu now offers to email Flockbot support at support@flockbot.app, as well as reporting a problem on GitHub.
+- dd222ee: On Windows, Flockbot now always checks that its troubleshooting log folder is private before writing to it, instead of occasionally mistaking a new folder for one it had already checked.
+
 ## 0.3.3
 
 ### Patch Changes
