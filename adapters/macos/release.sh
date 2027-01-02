@@ -11,7 +11,8 @@
 # FLOCKBOT_NOTARY_PROFILE names credentials saved with
 # `xcrun notarytool store-credentials`. Sparkle's generate_appcast signs the
 # update with the private key generate_keys saved in the login Keychain, or
-# with the key file in SPARKLE_ED_KEY_FILE.
+# with the key file in SPARKLE_ED_KEY_FILE. dmg.sh needs python3 3.11 or later
+# to install dmgbuild.
 #
 # If a release stops partway, run it again from the same commit: it starts
 # over when the version's release is still a draft, and otherwise finishes the

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <!-- Source for background.png and background@2x.png, the Flockbot.dmg
+       window. settings.py puts the two icons at (160, 200) and (480, 200),
+       either end of the arrow. This blue gives Finder's icon labels about
+       4.5:1 contrast in Light Mode (black) and Dark Mode (white) alike. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2080CB"/>
+      <stop offset="1" stop-color="#1979C3"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#sky)"/>
+  <g font-family="Helvetica Neue, Helvetica, Arial, sans-serif" fill="#FFFFFF" text-anchor="middle">
+    <text x="320" y="64" font-size="26" font-weight="bold">Drag Flockbot into Applications</text>
+    <text x="320" y="352" font-size="15">Then open Flockbot from your Applications folder.</text>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.9">
+    <path d="M258 200 H378 M358 180 L380 200 L358 220"/>
+  </g>
+</svg>

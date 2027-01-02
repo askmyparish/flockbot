@@ -25,3 +25,12 @@ updates:
       npm-security:
         applies-to: security-updates
         patterns: ['*']
+  # dmgbuild and its dependencies, hash-pinned for adapters/macos/dmg.sh.
+  - package-ecosystem: pip
+    directory: /adapters/macos/dmg
+    patterns: ['*']
+    multi-ecosystem-group: dependencies
+    groups:
+      pip-security:
+        applies-to: security-updates
+        patterns: ['*']

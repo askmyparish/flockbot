@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://flockbot.app/">Website</a> ·
   <a href="#download"><b>Download</b></a> ·
   <a href="#what-you-can-ask">What you can ask</a> ·
   <a href="#privacy-and-security">Privacy</a> ·
@@ -29,8 +30,8 @@ Flocknote sign-in on your own computer.
 
 | | Download | Requires |
 | --- | --- | --- |
-| **Mac** | [Flockbot.dmg](https://github.com/askmyparish/flockbot/releases/download/mac-appcast/Flockbot.dmg) | macOS 13 or later on a Mac with Apple silicon |
-| **Windows** | [Flockbot-win-x64-Setup.exe](https://github.com/askmyparish/flockbot/releases/download/windows-feed/Flockbot-win-x64-Setup.exe) or the [Windows on Arm version](https://github.com/askmyparish/flockbot/releases/download/windows-feed/Flockbot-win-arm64-Setup.exe) | Windows 11 |
+| **Mac** | [Flockbot.dmg](https://flockbot.app/download/mac) | macOS 13 or later on a Mac with Apple silicon |
+| **Windows** | [Flockbot-win-x64-Setup.exe](https://flockbot.app/download/windows) or the [Windows on Arm version](https://flockbot.app/download/windows-arm) | Windows 11 |
 
 These links always serve the newest version, and Flockbot updates itself after
 you install it. The [Mac](https://github.com/askmyparish/flockbot/releases/tag/mac-appcast)
@@ -106,10 +107,11 @@ sign-in from your computer.
 
 ## Support
 
-Report a problem or ask a question in
-[GitHub issues](https://github.com/askmyparish/flockbot/issues). On a Mac,
-**Help → Flockbot Support** opens the same page. Please leave member names and
-contact details out of issues.
+Email [support@flockbot.app](mailto:support@flockbot.app) with questions or
+problems, or report a bug in
+[GitHub issues](https://github.com/askmyparish/flockbot/issues). On a Mac, the
+**Help** menu offers both. GitHub issues are public, so please leave member
+names and contact details out of them.
 
 ## For developers
 

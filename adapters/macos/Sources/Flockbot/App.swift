@@ -64,7 +64,10 @@ struct FlockbotApp: App {
         }
       }
       CommandGroup(replacing: .help) {
-        Button("Flockbot Support") {
+        Button("Email Flockbot Support") {
+          NSWorkspace.shared.open(URL(string: "mailto:support@flockbot.app")!)
+        }
+        Button("Report a Problem on GitHub") {
           NSWorkspace.shared.open(URL(string: "https://github.com/askmyparish/flockbot/issues")!)
         }
       }
