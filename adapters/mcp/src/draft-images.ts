@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdtemp, open, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { extname, isAbsolute, join } from "node:path";
+import { mkdtemp, open, readFile, realpath, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { extname, isAbsolute, join, relative, sep } from "node:path";
 import { FlockbotError } from "../../../src/errors.js";
 import type { EmailDraftInput } from "../../../src/models/email-draft.js";
 
@@ -13,9 +13,65 @@ export interface DraftImage {
   readonly mime: string;
 }
 
+/**
+ * Whether a file is somewhere a person keeps files to share: a temporary
+ * folder, or their home folder outside hidden folders and the folder where
+ * apps keep their own data. An assistant steered by text it read can't then
+ * attach an image out of another app's storage. Paths must already have
+ * their links resolved.
+ */
+export function shareableImagePath(
+  path: string,
+  roots: { readonly home: string; readonly temporary: readonly string[] },
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const within = (root: string): string[] | undefined => {
+    const rest = relative(root, path);
+    return rest &&
+      rest !== ".." &&
+      !rest.startsWith(`..${sep}`) &&
+      !isAbsolute(rest)
+      ? rest.split(sep)
+      : undefined;
+  };
+  if (roots.temporary.some((root) => within(root))) return true;
+  const parts = within(roots.home);
+  const appData =
+    platform === "win32"
+      ? "appdata"
+      : platform === "darwin"
+        ? "library"
+        : undefined;
+  return (
+    parts !== undefined &&
+    !parts.some((part) => part.startsWith(".")) &&
+    parts[0]?.toLowerCase() !== appData
+  );
+}
+
+/** The folders images may come from, with their links resolved. */
+async function imageRoots() {
+  const resolved = async (folder: string) => {
+    try {
+      return [await realpath(folder)];
+    } catch {
+      return [];
+    }
+  };
+  return {
+    home: await realpath(homedir()),
+    temporary: [
+      ...(await resolved(tmpdir())),
+      // Where command-line tools save files, apart from the per-user folder.
+      ...(process.platform === "win32" ? [] : await resolved("/tmp")),
+    ],
+  };
+}
+
 /** Private snapshots keep validation and upload on identical bytes, one file in memory. */
 export class DraftImages {
   #directory: string | undefined;
+  #roots: Awaited<ReturnType<typeof imageRoots>> | undefined;
   readonly #files = new Map<
     string,
     { file: string; filename: string; mime: string }
@@ -36,8 +92,12 @@ export class DraftImages {
               ? "image/gif"
               : undefined;
         if (!mime) throw new Error();
+        // The file a link points at is checked and opened, not the link.
+        const path = await realpath(block.path);
+        this.#roots ??= await imageRoots();
+        if (!shareableImagePath(path, this.#roots)) throw new Error();
         const source = await open(
-          block.path,
+          path,
           constants.O_RDONLY | constants.O_NONBLOCK,
         );
         try {

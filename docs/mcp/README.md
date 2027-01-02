@@ -674,11 +674,15 @@ types, order, text, button destinations and appearance must match before success
 
 Image blocks use `{"type":"image","path":"/absolute/path/to/photo.jpg"}` in
 the same `content` array. The file must exist on the machine running Flockbot;
-save chat attachments there first. JPEG (`jpg`, `jpeg`, `jfif`), PNG and GIF
+save chat attachments there first. After links are resolved, it must be in the
+user's home folder, outside hidden folders and the app-data folder (`Library` on
+macOS, `AppData` on Windows), or in a temporary folder (the operating system's,
+or `/tmp`), so an assistant can't attach an image out of another app's storage.
+JPEG (`jpg`, `jpeg`, `jfif`), PNG and GIF
 files are supported up to 12,000,000 bytes each, matching the observed Flocknote
 browser uploader limit (not a verified server-side maximum). Missing, empty,
-non-regular, oversized and signature/extension-mismatched files are rejected
-before remote requests. Private temporary snapshots preserve the validated bytes
+non-regular, oversized, signature/extension-mismatched and out-of-place files
+are rejected before remote requests. Private temporary snapshots preserve the validated bytes
 until uploading finishes.
 Uploads use randomized filenames with the original extension, not local names or
 a shared fixed basename.

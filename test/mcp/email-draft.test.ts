@@ -12,7 +12,10 @@ import {
   type EmailDraftInput,
 } from "../../src/index.js";
 import { ParishConnection } from "../../adapters/mcp/src/connection.js";
-import type { DraftImage } from "../../adapters/mcp/src/draft-images.js";
+import {
+  shareableImagePath,
+  type DraftImage,
+} from "../../adapters/mcp/src/draft-images.js";
 import { SerialCoordinator } from "../../adapters/mcp/src/serial-coordinator.js";
 import {
   failureDiagnostic,
@@ -1007,6 +1010,25 @@ describe("uploaded draft images", () => {
       for (const path of paths)
         await fsPromises.rm(path, { recursive: true, force: true });
     }
+  });
+
+  it("takes images only from the home folder's visible folders or a temporary folder", () => {
+    const roots = { home: "/Users/alex", temporary: ["/private/tmp"] };
+    const allowed = (path: string, platform: NodeJS.Platform = "darwin") =>
+      shareableImagePath(path, roots, platform);
+    expect(allowed("/Users/alex/Pictures/picnic.jpg")).toBe(true);
+    expect(allowed("/private/tmp/.cache/picnic.jpg")).toBe(true);
+    // Another app's storage, not a folder people share files from.
+    expect(allowed("/Users/alex/Library/Messages/photo.jpg")).toBe(false);
+    expect(allowed("/Users/alex/AppData/Local/photo.jpg", "win32")).toBe(false);
+    expect(allowed("/Users/alex/Library/photo.jpg", "linux")).toBe(true);
+    expect(allowed("/Users/alex/.config/app/photo.jpg")).toBe(false);
+    expect(allowed("/Users/alex/Pictures/.hidden/photo.jpg")).toBe(false);
+    // Outside both, including a folder that only starts with the home's name.
+    expect(allowed("/Users/alexander/Pictures/photo.jpg")).toBe(false);
+    expect(allowed("/Users/Shared/photo.jpg")).toBe(false);
+    expect(allowed("/private/tmpfiles/photo.jpg")).toBe(false);
+    expect(allowed("/Users/alex")).toBe(false);
   });
 
   it.each([
