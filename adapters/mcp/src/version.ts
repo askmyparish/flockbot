@@ -1,2 +1,2 @@
 // Generated from adapters/mcp/package.json by npm run release:sync.
-export const MCP_VERSION = "0.3.4";
+export const MCP_VERSION = "0.3.5";

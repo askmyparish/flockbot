@@ -1,5 +1,14 @@
 # @askmyparish/flockbot-mcp
 
+## 0.3.5
+
+### Patch Changes
+
+- 2bfd523: Flockbot no longer runs Bun settings or reads a `.env` file from the folder an assistant starts it in.
+- e30adde: Images for email drafts must now come from your home folder, outside hidden folders and the Library or AppData folder, or from a temporary folder, so an assistant can't attach an image out of another app's storage.
+- ebae1ea: Flockbot now tells your assistant about an update only when the update feed gives a well-formed version number, so a tampered feed can't put other text in front of it.
+- 04bba52: On Windows, Flockbot now refuses an update whose package holds files under unexpected names, instead of leaving them unchecked.
+
 ## 0.3.4
 
 ### Patch Changes
