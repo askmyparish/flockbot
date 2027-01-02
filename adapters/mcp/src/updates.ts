@@ -18,6 +18,15 @@ const versionPattern =
   /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
 /**
+ * Whether text from a feed is a version to show. The assistant is told the
+ * version it can update to, so free text or a long run of words from a feed
+ * someone tampered with must never pass as one.
+ */
+function isVersion(value: string): boolean {
+  return value.length <= 32 && versionPattern.test(value);
+}
+
+/**
  * Orders two release versions by semantic-version precedence, where
  * 0.3.0-dev.2 comes after 0.3.0-dev.1 and before 0.3.0. Returns undefined
  * when either isn't a version.
@@ -118,10 +127,9 @@ function appcastReleases(text: string): Release[] {
     const build = field(item, "version");
     // build.sh numbers builds by commit count.
     if (build === undefined || !/^\d+$/.test(build)) continue;
-    releases.push({
-      version: field(item, "shortVersionString") ?? build,
-      build: Number(build),
-    });
+    const version = field(item, "shortVersionString");
+    if (version !== undefined && !isVersion(version)) continue;
+    releases.push({ version: version ?? build, build: Number(build) });
   }
   return releases;
 }
@@ -138,7 +146,7 @@ function velopackReleases(text: string): Release[] {
     .map((asset) => (asset as { Version?: unknown } | null)?.Version)
     .filter(
       (version): version is string =>
-        typeof version === "string" && versionPattern.test(version),
+        typeof version === "string" && isVersion(version),
     )
     .map((version) => ({ version }));
 }
@@ -248,6 +256,9 @@ function readRecord(file: string): CheckRecord | undefined {
     if (
       typeof value.checkedAt !== "number" ||
       typeof latest?.version !== "string" ||
+      // The saved record gets the same check as the feed it came from; an
+      // appcast item without a display version is saved as its build number.
+      !(isVersion(latest.version) || /^\d{1,16}$/.test(latest.version)) ||
       (latest.build !== undefined && typeof latest.build !== "number")
     )
       return undefined;
