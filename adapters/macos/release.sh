@@ -162,12 +162,13 @@ rm "$out/feed.err"
 
 # The update first, then the appcast that points at it. The version's release
 # is a draft until all of it is uploaded, and it keeps the appcast too, so a
-# release that stops before the feed is updated can be finished.
+# release that stops before the feed is updated can be finished. Publishing it
+# makes it the repository's Latest release.
 if ! $resume; then
   gh release create "$tag" "$dmg" "$out/appcast.xml" --repo "$repo" --draft \
     --target "$(git -C "$root" rev-parse HEAD)" --title "Flockbot for Mac $version" \
     --notes "$notes" --latest=false
-  gh release edit "$tag" --repo "$repo" --draft=false --latest=false
+  gh release edit "$tag" --repo "$repo" --draft=false --latest
 fi
 
 # The feed's release doubles as the download page the README links to, so

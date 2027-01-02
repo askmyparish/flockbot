@@ -206,12 +206,12 @@ head="$(git -C "$root" rev-parse HEAD)"
 # name them, so a copy never sees a version it can't download.
 # The version's release is a draft until all of it is uploaded, and it keeps
 # the feed's lists too, so a release that stops before the feed is updated
-# can be finished.
+# can be finished. Publishing it makes it the repository's Latest release.
 if ! $resume; then
   gh release create "$tag" "${packages[@]}" "${setups[@]}" "${feeds[@]}" --repo "$repo" \
     --draft --target "$head" --title "Flockbot for Windows $version" --notes "$notes" \
     --latest=false
-  gh release edit "$tag" --repo "$repo" --draft=false --latest=false
+  gh release edit "$tag" --repo "$repo" --draft=false --latest
 fi
 # The feed's release doubles as the download page the README links to, so
 # its notes name the version it currently serves.
