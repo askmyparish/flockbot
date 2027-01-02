@@ -94,7 +94,7 @@ if (args.length !== 2 || args[0] !== "--private-plan-file" || !args[1]) {
         exports: "./index.js",
         files: ["index.js", "dist"],
         engines: { node: ">=22.12.0" },
-        dependencies: { "zapier-platform-core": "19.3.0" },
+        dependencies: { "zapier-platform-core": "19.4.0" },
       }),
     );
     await writeFile(

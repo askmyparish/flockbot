@@ -1022,7 +1022,7 @@ it("builds a private root-loader artifact with schema, log suppression and no St
       private: true,
       main: "index.js",
       exports: "./index.js",
-      dependencies: { "zapier-platform-core": "19.3.0" },
+      dependencies: { "zapier-platform-core": "19.4.0" },
     });
     const definition = await require("zapier-platform-core").createAppHandler(
       join(directory, "index.js"),

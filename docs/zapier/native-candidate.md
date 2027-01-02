@@ -10,7 +10,7 @@ prints a temporary directory containing a private 2.1.7 package with a root
 CommonJS entry. Run `npm run check` for offline verification. Inspect the actual
 CLI ZIPs and hosted loader before any separately authorized upload.
 
-For CLI packaging, install `zapier-platform-cli@19.3.0` on Node 22. In the printed
+For CLI packaging, install `zapier-platform-cli@19.4.0` on Node 22. In the printed
 artifact directory, install its pinned SDK dependencies and link the intended
 integration. Linking requires a private CLI login and writes app identity metadata
 to `.zapierapprc`; keep the deploy key outside this directory.
