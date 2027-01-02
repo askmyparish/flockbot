@@ -102,14 +102,18 @@ const protect = [
  * a link. SYSTEM and Administrators can reach every user's files anyway, an
  * elevated token makes Administrators the owner of the files it creates, and
  * AppData folders grant both by default. Another process's SQLite journal can
- * vanish mid-check; the folder itself cannot.
+ * vanish mid-check, or vanish and reappear; the folder itself cannot. Skipping
+ * such an entry is safe because the folder is checked first, and once it
+ * passes only the trusted owners above can create files in it.
  */
 const verify = [
   "$trusted=@($sid.Value,$me.Owner.Value,'S-1-5-18','S-1-5-32-544')",
   "$paths=@($p)+@([IO.Directory]::GetFileSystemEntries($p))",
   "foreach($path in $paths){",
   // One element: a "; " between try{} and catch{} is a parse error.
-  "try{$attr=[IO.File]::GetAttributes($path); if($attr -band [IO.FileAttributes]::Directory){$acl=[IO.Directory]::GetAccessControl($path)}else{$acl=[IO.File]::GetAccessControl($path)}} catch{if($path -eq $p -or [IO.File]::Exists($path) -or [IO.Directory]::Exists($path)){throw}; continue}",
+  // A not-found error skips the entry even when another writer has already
+  // recreated it, as the SQLite journal is between saves.
+  "try{$attr=[IO.File]::GetAttributes($path); if($attr -band [IO.FileAttributes]::Directory){$acl=[IO.Directory]::GetAccessControl($path)}else{$acl=[IO.File]::GetAccessControl($path)}} catch{$cause=$_.Exception.GetBaseException(); $gone=$cause -is [IO.FileNotFoundException] -or $cause -is [IO.DirectoryNotFoundException] -or -not ([IO.File]::Exists($path) -or [IO.Directory]::Exists($path)); if($path -eq $p -or -not $gone){throw}; continue}",
   "if($attr -band [IO.FileAttributes]::ReparsePoint){throw ($path+' is a link')}",
   "$owner=$acl.GetOwner([Security.Principal.SecurityIdentifier]).Value",
   "if($trusted -notcontains $owner){throw ($path+' is owned by '+$owner)}",
