@@ -41,9 +41,7 @@ const operations = [
 ] as const;
 export type DiagnosticOperation = (typeof operations)[number];
 type DiagnosticCode =
-  | ErrorCode
-  | ConnectionError["code"]
-  | "connector_unavailable";
+  ErrorCode | ConnectionError["code"] | "connector_unavailable";
 const codes = [
   "group_not_found",
   "everyone_not_found",
