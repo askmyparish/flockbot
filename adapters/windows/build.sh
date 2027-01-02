@@ -37,7 +37,10 @@ trap 'rm -rf -- "$scratch"' EXIT
 # tell assistants when an update is waiting. Flockbot.csproj owns the address.
 feed="$(dotnet msbuild "$package/Flockbot.csproj" --nologo -getProperty:UpdateFeed \
   ${FLOCKBOT_UPDATE_FEED:+-p:UpdateFeed="$FLOCKBOT_UPDATE_FEED"} | tr -d '\r')releases.win-$arch.json"
+# Assistants start the connector in folders it knows nothing about. Left on,
+# Bun's autoloading would run a bunfig.toml preload and read a .env from there.
 (cd "$scratch" && bun build --compile --minify --target="bun-windows-$arch" \
+  --no-compile-autoload-bunfig --no-compile-autoload-dotenv \
   --define "BUILD_LABEL=\"$version\"" --define "UPDATE_FEED=\"$feed\"" \
   "$root/adapters/mcp/src/keychain-main.ts" \
   --outfile "$out/flockbot-mcp.exe" > /dev/null)

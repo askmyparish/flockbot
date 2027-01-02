@@ -29,7 +29,10 @@ trap 'rm -rf -- "$scratch"' EXIT
 # update is waiting; only builds that can update get the address.
 connector_feed=""
 if [[ -f "$package/sparkle-public-key" ]]; then connector_feed="$feed"; fi
+# Assistants start the connector in folders it knows nothing about. Left on,
+# Bun's autoloading would run a bunfig.toml preload and read a .env from there.
 (cd "$scratch" && bun build --compile --minify --target=bun-darwin-arm64 \
+  --no-compile-autoload-bunfig --no-compile-autoload-dotenv \
   --define "BUILD_LABEL=\"$version\"" --define "UPDATE_FEED=\"$connector_feed\"" \
   --define "BUILD_NUMBER=\"$build\"" \
   "$root/adapters/mcp/src/keychain-main.ts" \
